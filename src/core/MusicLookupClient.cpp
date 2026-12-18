@@ -315,10 +315,10 @@ void MusicLookupClient::artCandidates(const ArtworkMatch &match, const QString &
         const QUrl browse("https://musicbrainz.org/ws/2/release?release-group=" + group + "&fmt=json&limit=100");
         enqueue({browse, 4 * 1024 * 1024, [state, chosen, next](QByteArray data, QString error) {
             if (error.isEmpty())
-                for (const auto &[id, label] : parseEditions(data)) {
-                    if (id == chosen) continue;
+                for (const auto &edition : parseEditions(data)) {
+                    if (edition.first == chosen) continue;
                     if (state->editions.size() >= 5) break;
-                    state->editions << id; state->labels << label;
+                    state->editions << edition.first; state->labels << edition.second;
                 }
             (*next)();
         }});
