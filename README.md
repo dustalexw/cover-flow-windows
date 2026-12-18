@@ -29,7 +29,15 @@ parity checklist.
   year), with the record or tape sliding out to play, and analog sound (surface noise,
   clicks, rumble, wow and flutter, tape hiss by tape type, saturation) that fades with
   playback. Settings › Analog.
-- A music visualizer with eight styles (Ctrl+3).
+- More media and sound: 8-track cartridges, CD player effects (spin-up, seeks, skips,
+  Mega Bass), the full vinyl and cassette engine with condition presets, record speeds and
+  a pitch fader, and scratching a record or tape by dragging it.
+- Jewel-case flip with booklets, online back cover, disc art and booklet search, and
+  Cover Flow themes.
+- Colors & Scene: a scene grown from the cover behind the album panel, with your own colours.
+- A music visualizer with eight styles (Ctrl+3), plus MilkDrop presets through projectM.
+- Karaoke (Ctrl+5): add a UVR MDX-Net vocal model (`.onnx`), prepare a track once, then
+  play its instrumental, its vocals or your own mix of the two, with the lyrics.
 - Last.fm scrobbling with an offline queue (Settings › Last.fm).
 - A demo collection of five synthesized albums with drawn covers.
 - Gapless playback of MP3, AAC/ALAC, FLAC, WAV, AIFF, Ogg, Opus, APE, WavPack, WMA, DSD
@@ -49,7 +57,7 @@ and run `CoverFlow.exe`. Windows 10 or 11, 64-bit.
 ## Where data lives
 
 `%APPDATA%\CoverFlow\CoverFlow` holds `Library.json`, `Playback.json`, `Artwork\`,
-`Lyrics\` and `Demo\`, in the same formats as the Mac app; album and track fields that
+`Lyrics\`, `Karaoke\` (models and prepared stems) and `Demo\`, in the same formats as the Mac app; album and track fields that
 only the Mac app knows about are kept when Windows saves the file. Last.fm credentials are
 kept in Windows Credential Manager. Settings are in the registry under
 `HKEY_CURRENT_USER\Software\CoverFlow\CoverFlow`. Set `COVERFLOW_DATA_DIR` to keep data
