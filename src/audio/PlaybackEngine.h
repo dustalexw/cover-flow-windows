@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <QVector>
+#include "AnalogFX.h"
 
 class QAudioSink;
 class QMediaDevices;
@@ -53,6 +54,9 @@ public:
     // Interleaved stereo frames played since *cursor; updates *cursor.
     int tapSince(qint64 *cursor, QVector<float> &stereo) const;
     int sampleRate() const;
+    // Vinyl/cassette emulation for what plays next (glides, never clicks).
+    void setAnalog(const AnalogFX::Parameters &p);
+    const AnalogFX::Parameters &analog() const { return m_analog; }
 
 signals:
     void stateChanged();
@@ -74,6 +78,7 @@ private:
     QMediaDevices *m_devices = nullptr;
     QAudioFormat m_format;
     double m_volume = 1.0;
+    AnalogFX::Parameters m_analog;
     bool m_paused = false;
     qint64 m_reportedToken = -1;
     double m_lastPosition = -1;

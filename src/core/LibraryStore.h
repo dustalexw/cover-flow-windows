@@ -1,6 +1,7 @@
 #pragma once
 #include "Model.h"
 #include "LibraryScanner.h"
+#include "ExtraArtwork.h"
 #include <QObject>
 #include <QHash>
 #include <QStringList>
@@ -80,4 +81,5 @@ private:
     QTimer m_saveTimer;
     std::atomic<bool> m_importing{false};
     QHash<QString, LibraryScanner::Result> m_prescanned;   // filled by the async import
+    QHash<QString, QVector<ExtraArtwork::Found>> m_prescannedExtras;   // "folder|disc" → images
 };

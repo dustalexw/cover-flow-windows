@@ -15,6 +15,8 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QThreadPool>
 #include <QtConcurrent>
 #include <cmath>
@@ -33,6 +35,10 @@ AppController::AppController(LibraryStore *library, PlaybackEngine *engine, Play
     connect(player, &Player::positionChanged, this, observe);
     connect(player, &Player::stateChanged, this, observe);
     connect(player, &Player::seeked, m_lastfm, &LastFmScrobbler::seek);
+    connect(player, &Player::currentChanged, this, [this] { applyAnalog(); emit mediaChanged(); });
+    connect(player, &Player::stateChanged, this, &AppController::applyAnalog);
+    connect(library, &LibraryStore::changed, this, &AppController::applyAnalog);
+    applyAnalog();
     connect(library, &LibraryStore::changed, this, &AppController::syncImages);
     connect(library, &LibraryStore::changed, this, &AppController::queueItemsChanged);
     connect(library, &LibraryStore::importProgress, this, [this](int done, int total, const QString &current) {
@@ -60,7 +66,19 @@ AppController::AppController(LibraryStore *library, PlaybackEngine *engine, Play
 
 void AppController::syncImages() {
     QHash<QUuid, ArtworkImageProvider::Entry> entries;
-    for (const Album &a : m_library->albums()) entries.insert(a.id, {a.artworkFile.value_or(QString()), a.title, a.artist});
+    for (const Album &a : m_library->albums()) {
+        ArtworkImageProvider::Entry e;
+        e.artworkFile = a.artworkFile.value_or(QString());
+        e.title = a.title; e.artist = a.artist; e.tintHex = a.tintHex.value_or(QString());
+        if (const AlbumImage *back = a.backImage()) e.backFile = back->file;
+        for (const AlbumImage &d : a.imagesOfKind("disc")) {
+            const int n = std::clamp(d.disc.value_or(1), 1, 9);
+            while (e.discFiles.size() < n) e.discFiles << QString();
+            if (e.discFiles[n - 1].isEmpty()) e.discFiles[n - 1] = d.file;
+        }
+        for (const Track *t : m_library->tracksOf(a)) { e.trackTitles << t->title; e.trackDurations << t->duration; }
+        entries.insert(a.id, e);
+    }
     m_images->update(entries);
 }
 
@@ -513,4 +531,62 @@ void AppController::clearLookup() {
     m_lookupMessage.clear();
     m_lyricMatches.clear(); m_artworkMatches.clear(); m_artworkData.clear(); m_artworkPreview.clear();
     emit lookupChanged();
+}
+
+// ---------- vinyl and cassette ----------
+
+void AppController::setSetting(const QString &key, const QVariant &value) {
+    m_settings.setValue(key, value);
+    if (key.startsWith("analog.") || key.startsWith("coverFlip.")) {
+        ++m_mediaRevision;
+        applyAnalog();
+        emit mediaChanged();
+    }
+}
+
+static QJsonObject albumMediaMap(const QSettings &s) {
+    return QJsonDocument::fromJson(s.value("analog.albumMedia", "{}").toString().toUtf8()).object();
+}
+
+QString AppController::albumMediaOverride(const QString &albumId) const {
+    return albumMediaMap(m_settings).value(QUuid::fromString(albumId).toString(QUuid::WithoutBraces).toUpper()).toString();
+}
+
+void AppController::setAlbumMedia(const QString &albumId, const QString &media) {
+    QJsonObject map = albumMediaMap(m_settings);
+    const QString key = QUuid::fromString(albumId).toString(QUuid::WithoutBraces).toUpper();
+    if (media.isEmpty()) map.remove(key); else map[key] = media;
+    setSetting("analog.albumMedia", QString::fromUtf8(QJsonDocument(map).toJson(QJsonDocument::Compact)));
+}
+
+QString AppController::mediaFor(const QString &albumId) const {
+    const Album *a = m_library->album(QUuid::fromString(albumId));
+    QString chosen = albumMediaOverride(albumId);
+    if (chosen.isEmpty()) chosen = m_settings.value("analog.media", "cd").toString();
+    if (chosen == "auto") return a ? AlbumModel::automaticMedia(a->year, a->genre) : QStringLiteral("cd");
+    return chosen == "vinyl" || chosen == "cassette" ? chosen : QStringLiteral("cd");
+}
+
+void AppController::applyAnalog() {
+    auto number = [&](const char *key, double fallback) {
+        bool ok = false;
+        const double v = m_settings.value(key, fallback).toDouble(&ok);
+        return float(std::clamp(ok && std::isfinite(v) ? v : fallback, 0.0, 1.0));
+    };
+    auto flag = [&](const char *key, bool fallback) {
+        const QVariant v = m_settings.value(key, fallback);
+        return v.typeId() == QMetaType::QString ? v.toString() == "true" : v.toBool();
+    };
+    AnalogFX::Parameters p;
+    const QString tape = m_settings.value("analog.cassette.tapeType", "typeI").toString();
+    p.tapeType = tape == "typeII" ? AnalogFX::TapeType::TypeII : tape == "typeIV" ? AnalogFX::TapeType::TypeIV : AnalogFX::TapeType::TypeI;
+    p.rotationSeconds = m_settings.value("analog.vinyl.speed", "33").toString() == "45" ? 60.0 / 45 : 1.8;
+    p.fadeSeconds = std::clamp(m_settings.value("analog.fadeSeconds", 0.5).toDouble(), 0.02, 3.0);
+    p.noiseOn = m_player->isPlaying() || !flag("analog.autoMute", true);
+    if (flag("analog.fx.enabled", true) && m_player->hasTrack()) {
+        const QString media = mediaFor(m_player->currentAlbumIdString());
+        if (media == "vinyl") { p.surfaceNoise = number("analog.vinyl.surfaceNoise", 0.25); p.dust = number("analog.vinyl.dust", 0.15); }
+        if (media == "cassette") { p.hiss = number("analog.cassette.hiss", 0.20); p.wowFlutter = number("analog.cassette.wowFlutter", 0.10); p.tapeColor = 1; }
+    }
+    m_engine->setAnalog(p);
 }

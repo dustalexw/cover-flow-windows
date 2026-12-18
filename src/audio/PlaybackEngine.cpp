@@ -1,5 +1,6 @@
 #include "PlaybackEngine.h"
 #include "Decoder.h"
+#include "AnalogFX.h"
 
 #include <QAudioSink>
 #include <QAudioDevice>
@@ -33,7 +34,7 @@ struct Segment {
 class RingSource : public QIODevice {
 public:
     explicit RingSource(int rate, bool int16Output)
-        : m_rate(rate), m_int16(int16Output), m_decoder(rate) {
+        : m_rate(rate), m_int16(int16Output), m_decoder(rate), m_fx(rate) {
         open(QIODevice::ReadOnly);
         m_thread = std::thread([this] { run(); });
     }
@@ -130,6 +131,8 @@ public:
         return n;
     }
 
+    void setAnalog(const AnalogFX::Parameters &p) { std::lock_guard lock(m_mutex); m_fx.apply(p); }
+
     bool isSequential() const override { return true; }
     qint64 bytesAvailable() const override { return 1 << 20; } // never signal EOF to the sink
 
@@ -141,13 +144,19 @@ protected:
         qint64 frames = maxlen / outFrameBytes;
         const qint64 available = qint64(m_buffer.size()) / FrameBytes;
         const qint64 take = std::min(frames, available);
-        const float *src = reinterpret_cast<const float *>(m_buffer.data());
+        const qint64 silent = frames - take;
+        // Music, then silence for an underrun or the end, through the analog chain.
+        m_scratch.resize(size_t(frames * Decoder::Channels));
+        std::memcpy(m_scratch.data(), m_buffer.constData(), size_t(take * FrameBytes));
+        std::fill(m_scratch.begin() + take * Decoder::Channels, m_scratch.end(), 0.f);
+        if (m_fx.parameters().active() || m_fx.noiseEnvelope() > 0) m_fx.process(m_scratch.data(), int(frames));
+        const float *src = m_scratch.data();
         if (m_int16) {
             auto *dst = reinterpret_cast<qint16 *>(data);
-            for (qint64 i = 0; i < take * Decoder::Channels; ++i)
+            for (qint64 i = 0; i < frames * Decoder::Channels; ++i)
                 dst[i] = qint16(std::lround(std::clamp(src[i], -1.f, 1.f) * 32767.f));
         } else {
-            std::memcpy(data, src, size_t(take * FrameBytes));
+            std::memcpy(data, src, size_t(frames * FrameBytes));
         }
         for (qint64 i = 0; i < take; ++i) {                // stereo tap for visualizers
             const qint64 f = m_tapFrames++ % TapFrames;
@@ -155,9 +164,6 @@ protected:
         }
         m_buffer.remove(0, take * FrameBytes);
         m_readFrame += take;
-        // Underrun or end: hand out silence so the device keeps a steady clock.
-        const qint64 silent = frames - take;
-        std::memset(data + take * outFrameBytes, 0, size_t(silent * outFrameBytes));
         // After the last track, keep the clock running through the trailing silence so
         // the end is reported once the final samples have actually been heard. (During
         // a mid-track underrun the clock must not move, or positions would drift.)
@@ -250,6 +256,8 @@ private:
     const int m_rate;
     const bool m_int16;
     Decoder m_decoder;
+    AnalogFX::DSP m_fx;
+    std::vector<float> m_scratch;
     mutable std::mutex m_mutex;
     std::condition_variable m_cv;
     std::thread m_thread;
@@ -297,6 +305,7 @@ void PlaybackEngine::startSink() {
     }
     m_format = format;
     m_source = std::make_unique<RingSource>(format.sampleRate(), int16);
+    m_source->setAnalog(m_analog);
     m_upcoming.clear();
     m_sink = new QAudioSink(device, format, this);
     m_sink->setBufferSize(format.bytesForDuration(150'000));   // 150 ms device buffer
@@ -364,6 +373,11 @@ qint64 PlaybackEngine::currentToken() const { return m_reportedToken; }
 
 double PlaybackEngine::position() const { return std::max(0.0, m_lastPosition); }
 double PlaybackEngine::duration() const { return m_lastDuration; }
+
+void PlaybackEngine::setAnalog(const AnalogFX::Parameters &p) {
+    m_analog = p;
+    if (m_source) m_source->setAnalog(p);
+}
 
 int PlaybackEngine::tapSince(qint64 *cursor, QVector<float> &stereo) const {
     if (!m_source) { stereo.clear(); return 0; }

@@ -4,6 +4,7 @@
 #include "Paths.h"
 
 #include <QDir>
+#include <QRegularExpression>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -338,7 +339,7 @@ QVector<const Album *> LibraryStore::visibleAlbums(const QString &search, SortOr
 // ---------- import ----------
 
 namespace {
-struct ScannedFile { QString path; LibraryScanner::Result result; };
+struct ScannedFile { QString path; LibraryScanner::Result result; QString extrasKey; QVector<ExtraArtwork::Found> extras; };
 }
 
 ImportReport LibraryStore::importNow(const QStringList &paths, const std::function<void(int, int, QString)> &progress) {
@@ -348,6 +349,7 @@ ImportReport LibraryStore::importNow(const QStringList &paths, const std::functi
     report.found = audio.size();
     report.unsupported = unsupported;
     QSet<QUuid> touched;
+    QSet<QString> extrasDone;
     const QDateTime now = QDateTime::currentDateTimeUtc();
     for (int i = 0; i < audio.size(); ++i) {
         const QString path = audio[i];
@@ -409,6 +411,22 @@ ImportReport LibraryStore::importNow(const QStringList &paths, const std::functi
                 ++album.artworkVersion;
             }
         }
+        // Back covers, disc art and booklets: once per folder and disc.
+        const QString extrasKey = folder + "|" + QString::number(t.discNumber.value_or(1));
+        if (!extrasDone.contains(extrasKey)) {
+            extrasDone.insert(extrasKey);
+            const auto extras = m_prescannedExtras.contains(extrasKey) ? m_prescannedExtras.value(extrasKey)
+                                                                       : ExtraArtwork::read(path, t.discNumber.value_or(1));
+            for (const ExtraArtwork::Found &f : extras) {
+                const bool have = album.extraImages && std::any_of(album.extraImages->begin(), album.extraImages->end(),
+                    [&](const AlbumImage &i) { return i.kind == f.kind && i.disc == f.disc && !i.format; });
+                if (have) continue;
+                if (auto saved = ArtworkStore::save(f.data, album.id)) {
+                    if (!album.extraImages) album.extraImages = QVector<AlbumImage>();
+                    album.extraImages->append({f.kind, saved->fileName, f.disc, saved->width, saved->height, std::nullopt});
+                }
+            }
+        }
         touched.insert(album.id);
         m_tracks.append(t);
         m_trackIndex[t.id] = m_tracks.size() - 1;
@@ -436,11 +454,22 @@ bool LibraryStore::importPaths(const QStringList &paths) {
         QStringList audio, unsupported;
         LibraryScanner::enumerate(roots, &audio, &unsupported);
         QVector<ScannedFile> out;
+        QSet<QString> extrasSeen;
         for (int i = 0; i < audio.size(); ++i) {
             QMetaObject::invokeMethod(this, [this, i, n = audio.size(), name = QFileInfo(audio[i]).fileName()] {
                 emit importProgress(i, n, name);
             }, Qt::QueuedConnection);
-            out.append({audio[i], LibraryScanner::read(audio[i])});
+            ScannedFile file{audio[i], LibraryScanner::read(audio[i]), {}, {}};
+            if (file.result.metadata) {
+                const int disc = file.result.metadata->discNumber.value_or(1);
+                const QString key = QDir::cleanPath(QFileInfo(audio[i]).absolutePath()) + "|" + QString::number(disc);
+                if (!extrasSeen.contains(key)) {
+                    extrasSeen.insert(key);
+                    file.extrasKey = key;
+                    file.extras = ExtraArtwork::read(audio[i], disc);
+                }
+            }
+            out.append(file);
         }
         for (const QString &u : unsupported) out.append({u, {std::nullopt, QString(), true}});
         return out;
@@ -450,10 +479,16 @@ bool LibraryStore::importPaths(const QStringList &paths) {
         // Apply: reuse importNow's grouping by feeding it prescanned results through a cache.
         const QVector<ScannedFile> scanned = watcher->result();
         QHash<QString, LibraryScanner::Result> cache;
-        for (const ScannedFile &f : scanned) cache.insert(f.path, f.result);
+        QHash<QString, QVector<ExtraArtwork::Found>> extras;
+        for (const ScannedFile &f : scanned) {
+            cache.insert(f.path, f.result);
+            if (!f.extrasKey.isEmpty()) extras.insert(f.extrasKey, f.extras);
+        }
         m_prescanned = std::move(cache);
+        m_prescannedExtras = std::move(extras);
         const ImportReport report = importNow(roots);
         m_prescanned.clear();
+        m_prescannedExtras.clear();
         m_importing = false;
         saveNow();
         emit changed();
@@ -621,4 +656,22 @@ void LibraryStore::removeExtraImages(const QUuid &albumID) {
     if (keep.isEmpty()) a.extraImages.reset(); else a.extraImages = keep;
     scheduleSave();
     emit changed();
+}
+
+QString automaticMedia(std::optional<int> year, const std::optional<QString> &genre) {
+    if (genre) {
+        static const QRegularExpression split(QStringLiteral("[^\\p{L}\\p{N}]+"));
+        const QStringList words = genre->toLower().split(split, Qt::SkipEmptyParts);
+        auto any = [&](std::initializer_list<const char *> list) {
+            for (const char *w : list) if (words.contains(QLatin1String(w))) return true;
+            return false;
+        };
+        if (any({"vinyl", "lp", "lps", "45", "78", "record", "records"})) return "vinyl";
+        if (any({"cassette", "cassettes", "tape", "tapes", "mixtape", "k7"})) return "cassette";
+        if (any({"cd", "cds"})) return "cd";
+    }
+    if (!year || *year <= 1800) return "cd";
+    if (*year < 1980) return "vinyl";
+    if (*year < 1990) return "cassette";
+    return "cd";
 }

@@ -82,6 +82,9 @@ struct Album {
     }
 };
 
+// PhysicalMedia.automatic: "vinyl"/"cassette"/"cd" from a genre naming the format, else the decade.
+QString automaticMedia(std::optional<int> year, const std::optional<QString> &genre);
+
 enum class SortOrder { Artist, Title, RecentlyAdded, RecentlyPlayed };
 enum class RepeatMode { Off, All, One };
 

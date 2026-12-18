@@ -13,7 +13,8 @@ class AlbumModel : public QAbstractListModel {
     Q_PROPERTY(int totalCount READ totalCount NOTIFY countChanged)
 public:
     enum Roles { IdRole = Qt::UserRole + 1, TitleRole, ArtistRole, YearRole, GenreRole, TrackCountRole, DurationRole,
-                 ArtworkRole, TintRole, AspectRole, IsDemoRole, MissingMetadataRole, MetaRole };
+                 ArtworkRole, TintRole, AspectRole, IsDemoRole, MissingMetadataRole, MetaRole,
+                 HasBackRole, DiscCountRole, MediaRevRole, AutoMediaRole };
     explicit AlbumModel(LibraryStore *library, QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = {}) const override;
@@ -32,6 +33,8 @@ public:
     QVector<QUuid> orderedIds() const;
 
     static QString formatLongDuration(double seconds);
+    // PhysicalMedia.automatic: a genre naming the format, else the decade.
+    static QString automaticMedia(std::optional<int> year, const std::optional<QString> &genre);
 
 public slots:
     void refresh();

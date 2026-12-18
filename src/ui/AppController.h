@@ -30,6 +30,9 @@ class AppController : public QObject {
     Q_PROPERTY(bool albumViewOpen READ albumViewOpen WRITE setAlbumViewOpen NOTIFY settingsChanged)
     Q_PROPERTY(bool writeEditsToFiles READ writeEditsToFiles WRITE setWriteEditsToFiles NOTIFY settingsChanged)
     Q_PROPERTY(bool canEmbedArtwork READ canEmbedArtwork CONSTANT)
+    // Bumps whenever an analog.* / coverFlip.* setting changes (for QML bindings).
+    Q_PROPERTY(int mediaRevision READ mediaRevision NOTIFY mediaChanged)
+    Q_PROPERTY(QString playingMedia READ playingMedia NOTIFY mediaChanged)
     Q_PROPERTY(bool albumViewKeepOnTop READ albumViewKeepOnTop WRITE setAlbumViewKeepOnTop NOTIFY settingsChanged)
     // Import + banners
     Q_PROPERTY(bool importing READ importing NOTIFY importChanged)
@@ -147,7 +150,14 @@ public:
     Q_INVOKABLE static QString formatTime(double seconds);
     // Generic persisted values for QML (window geometry etc.).
     Q_INVOKABLE QVariant setting(const QString &key, const QVariant &fallback = {}) const { return m_settings.value(key, fallback); }
-    Q_INVOKABLE void setSetting(const QString &key, const QVariant &value) { m_settings.setValue(key, value); }
+    Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
+
+    // Vinyl and cassette (AnalogSettings): the media an album is shown and heard as.
+    int mediaRevision() const { return m_mediaRevision; }
+    Q_INVOKABLE QString mediaFor(const QString &albumId) const;          // "cd", "vinyl", "cassette"
+    Q_INVOKABLE QString albumMediaOverride(const QString &albumId) const; // "" when it follows the toolbar
+    Q_INVOKABLE void setAlbumMedia(const QString &albumId, const QString &media);
+    QString playingMedia() const { return m_player->hasTrack() ? mediaFor(m_player->currentAlbumIdString()) : QString(); }
 
 signals:
     void settingsChanged();
@@ -159,6 +169,7 @@ signals:
     void lyricsChanged();
     void lookupChanged();
     void lyricsSaved();
+    void mediaChanged();
     void artworkSaved();
 
 private:
@@ -166,6 +177,7 @@ private:
     // Runs file edits one at a time off the UI thread and reports in the banner.
     void runFileJob(std::function<QString()> job);
     void embedArtwork(const QUuid &albumID, const QByteArray &data);
+    void applyAnalog();
     void syncImages();
     void loadLyricsForCurrent();
     QVector<QUuid> tracksForAlbums(const QStringList &albumIds) const;
@@ -179,6 +191,7 @@ private:
     QSettings m_settings;
     class QThreadPool *m_filePool = nullptr;
     LastFmScrobbler *m_lastfm = nullptr;
+    int m_mediaRevision = 0;
 
     QString m_importStatus;
     QString m_bannerText, m_bannerDetails, m_bannerTone;

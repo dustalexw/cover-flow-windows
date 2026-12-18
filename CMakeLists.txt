@@ -22,11 +22,14 @@ add_library(coverflow_core STATIC
     src/core/Paths.h src/core/Paths.cpp
     src/core/Palette.h src/core/Palette.cpp
     src/core/TagWriter.h src/core/TagWriter.cpp
+    src/core/ExtraArtwork.h src/core/ExtraArtwork.cpp
+    src/core/MediaArt.h src/core/MediaArt.cpp
     src/core/LastFm.h src/core/LastFm.cpp
     src/audio/Decoder.h src/audio/Decoder.cpp
     src/audio/PlaybackEngine.h src/audio/PlaybackEngine.cpp
     src/audio/Player.h src/audio/Player.cpp
     src/audio/VisualizerSignal.h src/audio/VisualizerSignal.cpp
+    src/audio/AnalogFX.h src/audio/AnalogFX.cpp
 )
 target_include_directories(coverflow_core PUBLIC src)
 target_link_libraries(coverflow_core PUBLIC

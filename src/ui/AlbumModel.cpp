@@ -1,3 +1,4 @@
+#include <QRegularExpression>
 #include "AlbumModel.h"
 #include "core/LibraryStore.h"
 #include <cmath>
@@ -68,6 +69,19 @@ QVariant AlbumModel::data(const QModelIndex &index, int role) const {
     case AspectRole: return a->artworkAspect();
     case IsDemoRole: return a->isDemo;
     case MissingMetadataRole: return a->missingMetadata;
+    case HasBackRole: return a->backImage() != nullptr;
+    case DiscCountRole: {
+        int discs = 1;
+        for (const Track *t : m_library->tracksOf(*a)) discs = std::max(discs, t->discNumber.value_or(1));
+        for (const AlbumImage &d : a->imagesOfKind("disc")) discs = std::max(discs, d.disc.value_or(1));
+        return std::min(discs, 3);
+    }
+    case MediaRevRole: {
+        uint h = uint(a->artworkVersion) * 7919u + uint(a->trackIDs.size());
+        if (a->extraImages) for (const AlbumImage &i : *a->extraImages) h = h * 31u + qHash(i.file);
+        return QString::number(h);
+    }
+    case AutoMediaRole: return automaticMedia(a->year, a->genre);
     case MetaRole: {
         // "year · N tracks · duration · genre"
         QStringList parts;
@@ -86,7 +100,8 @@ QVariant AlbumModel::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> AlbumModel::roleNames() const {
     return {{IdRole, "albumId"}, {TitleRole, "title"}, {ArtistRole, "artist"}, {YearRole, "year"}, {GenreRole, "genre"},
             {TrackCountRole, "trackCount"}, {DurationRole, "duration"}, {ArtworkRole, "artwork"}, {TintRole, "tint"},
-            {AspectRole, "aspect"}, {IsDemoRole, "isDemo"}, {MissingMetadataRole, "missingMetadata"}, {MetaRole, "meta"}};
+            {AspectRole, "aspect"}, {IsDemoRole, "isDemo"}, {MissingMetadataRole, "missingMetadata"}, {MetaRole, "meta"},
+            {HasBackRole, "hasBack"}, {DiscCountRole, "discCount"}, {MediaRevRole, "mediaRev"}, {AutoMediaRole, "autoMedia"}};
 }
 
 int AlbumModel::indexOf(const QString &albumId) const { return int(m_ids.indexOf(QUuid::fromString(albumId))); }
@@ -100,3 +115,5 @@ QVariantMap AlbumModel::get(int row) const {
     for (auto it = roles.begin(); it != roles.end(); ++it) map[QString::fromLatin1(it.value())] = data(index(row), it.key());
     return map;
 }
+
+QString AlbumModel::automaticMedia(std::optional<int> year, const std::optional<QString> &genre) { return ::automaticMedia(year, genre); }
