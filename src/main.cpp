@@ -5,6 +5,7 @@
 #include "ui/AppController.h"
 #include "ui/ArtworkImageProvider.h"
 #include "ui/VisualizerItem.h"
+#include "ui/MediaControls.h"
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -55,6 +56,11 @@ int main(int argc, char *argv[]) {
     qml.rootContext()->setContextProperty("player", &player);
     QObject::connect(&qml, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     qml.load(QUrl("qrc:/qt/qml/CoverFlow/Main.qml"));
+
+    // Media keys and the Windows volume flyout / lock screen controls.
+    MediaControls mediaControls(&player, &library);
+    for (QObject *root : qml.rootObjects())
+        if (auto *w = qobject_cast<QQuickWindow *>(root)) { mediaControls.attach(w); break; }
 
     QObject::connect(&server, &QLocalServer::newConnection, &app, [&] {
         while (QLocalSocket *s = server.nextPendingConnection()) s->deleteLater();

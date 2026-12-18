@@ -39,6 +39,8 @@ target_link_libraries(coverflow_core PUBLIC
     PkgConfig::TAGLIB PkgConfig::FFMPEG)
 if(WIN32)
     target_link_libraries(coverflow_core PUBLIC advapi32)
+    # windows.h must not define min/max macros over std::min/std::max.
+    target_compile_definitions(coverflow_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 target_compile_definitions(coverflow_core PUBLIC COVERFLOW_VERSION="${PROJECT_VERSION}")
 
@@ -48,9 +50,12 @@ qt_add_executable(CoverFlow WIN32
     src/ui/AlbumModel.h src/ui/AlbumModel.cpp
     src/ui/ArtworkImageProvider.h src/ui/ArtworkImageProvider.cpp
     src/ui/VisualizerItem.h src/ui/VisualizerItem.cpp
+    src/ui/MediaControls.h src/ui/MediaControls.cpp
 )
 if(WIN32)
     target_sources(CoverFlow PRIVATE packaging/coverflow.rc)
+    # System Media Transport Controls through C++/WinRT.
+    target_link_libraries(CoverFlow PRIVATE windowsapp)
 endif()
 
 set_source_files_properties(qml/Theme.qml qml/Glyphs.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
