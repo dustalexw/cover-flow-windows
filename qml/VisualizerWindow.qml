@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import CoverFlow.Native
 
 // VisualizerController.swift: eight native styles, ← / → to change, Auto every 25 s,
@@ -68,6 +69,35 @@ ApplicationWindow {
                 palette.windowText: "white"
                 onToggled: { root.auto = checked; app.setSetting("visualizer/auto", checked) }
                 ToolTip.visible: hovered; ToolTip.text: "Change styles every 25 seconds while playing"
+            }
+            ToolButton {
+                text: "MilkDrop"
+                visible: app.milkDropAvailable()
+                palette.buttonText: "white"
+                background: Rectangle { color: parent.hovered ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(1, 1, 1, 0.06); radius: 6 }
+                onClicked: {
+                    const problem = app.openMilkDrop()
+                    if (problem.length > 0) console.warn(problem)
+                }
+                ToolTip.visible: hovered
+                ToolTip.text: "Open the MilkDrop visualizer (projectM) with " + app.milkDropPresets().length + " presets. Right-click to add your own."
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.RightButton
+                    onClicked: presetMenu.popup()
+                }
+                Menu {
+                    id: presetMenu
+                    MenuItem { text: "Add MilkDrop Presets…"; onTriggered: presetPicker.open() }
+                    MenuItem { text: "Show Presets Folder"; onTriggered: app.showMilkDropPresetsFolder() }
+                }
+                FileDialog {
+                    id: presetPicker
+                    title: "Add MilkDrop Presets"
+                    fileMode: FileDialog.OpenFiles
+                    nameFilters: ["MilkDrop presets (*.milk)"]
+                    onAccepted: app.addMilkDropPresets(selectedFiles)
+                }
             }
             Item { Layout.fillWidth: true }
             Label { text: player.hasTrack ? player.title + " — " + player.artist : ""; color: Qt.rgba(1, 1, 1, 0.7); elide: Text.ElideRight; Layout.maximumWidth: 360 }

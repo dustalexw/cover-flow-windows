@@ -101,6 +101,26 @@ qt_add_qml_module(CoverFlow
         resources/icon-256.png
 )
 
+# MilkDrop presets through projectM 4 (vcpkg on Windows; optional elsewhere).
+find_package(projectM4 CONFIG QUIET)
+if(projectM4_FOUND)
+    find_package(Qt6 REQUIRED COMPONENTS OpenGL)
+    target_sources(CoverFlow PRIVATE src/ui/MilkDropWindow.h src/ui/MilkDropWindow.cpp)
+    target_link_libraries(CoverFlow PRIVATE libprojectM::projectM Qt6::OpenGL)
+    target_compile_definitions(CoverFlow PRIVATE COVERFLOW_HAS_PROJECTM)
+    if(WIN32)
+        find_package(GLEW REQUIRED)
+        target_sources(CoverFlow PRIVATE src/ui/MilkDropGlew.cpp)
+        target_link_libraries(CoverFlow PRIVATE GLEW::GLEW)
+        target_compile_definitions(CoverFlow PRIVATE COVERFLOW_PROJECTM_GLEW)
+    endif()
+    file(GLOB CF_PRESETS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/presets/*.milk)
+    qt_add_resources(CoverFlow "milkdrop_presets" PREFIX "/presets" BASE resources/presets FILES ${CF_PRESETS})
+    message(STATUS "MilkDrop visualizer: projectM ${projectM4_VERSION}")
+else()
+    message(STATUS "MilkDrop visualizer: off (projectM 4 not found)")
+endif()
+
 set_target_properties(CoverFlow PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 target_link_libraries(CoverFlow PRIVATE coverflow_core Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
 

@@ -618,6 +618,7 @@ ApplicationWindow {
         const sp = /settings=(\d)/.exec(state)
         if (sp) settingsWindow.showPage(parseInt(sp[1]))
         if (state.indexOf("demo") >= 0) app.addDemoCollection()
+        if (state.indexOf("milkdrop") >= 0) app.openMilkDrop()
         if (state.indexOf("findart") >= 0) artworkDialog.start(first, "back")
         if (state.indexOf("flip") >= 0) coverFlow.toggleFlip(coverFlow.currentId)
     }

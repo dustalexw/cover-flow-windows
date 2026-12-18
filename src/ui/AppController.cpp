@@ -10,6 +10,9 @@
 #include "core/Palette.h"
 #include "core/Paths.h"
 #include "core/TagWriter.h"
+#ifdef COVERFLOW_HAS_PROJECTM
+#include "MilkDropWindow.h"
+#endif
 
 #include <QDateTime>
 #include <QRegularExpression>
@@ -947,6 +950,62 @@ void AppController::nextProgram() {
         m_player->jumpTo(q);
         QTimer::singleShot(150, this, [this, seconds] { m_player->seek(seconds); });
     }
+}
+
+bool AppController::milkDropAvailable() const {
+#ifdef COVERFLOW_HAS_PROJECTM
+    return true;
+#else
+    return false;
+#endif
+}
+
+QString AppController::openMilkDrop() {
+#ifdef COVERFLOW_HAS_PROJECTM
+    auto *w = qobject_cast<MilkDropWindow *>(m_milkDrop);
+    if (!w) {
+        w = new MilkDropWindow(m_engine, m_player);
+        m_milkDrop = w;
+        connect(this, &QObject::destroyed, w, [w] { delete w; });
+    }
+    if (w->visibility() == QWindow::Hidden) w->show();
+    w->raise();
+    w->requestActivate();
+    return w->error();
+#else
+    return QStringLiteral("This build of Cover Flow doesn’t include projectM.");
+#endif
+}
+
+QStringList AppController::milkDropPresets() const {
+    QStringList names;
+#ifdef COVERFLOW_HAS_PROJECTM
+    for (const QString &p : MilkDropWindow::presetPaths()) names << QFileInfo(p).completeBaseName();
+#endif
+    return names;
+}
+
+static QString milkDropUserDir() { return QDir(Paths::dataDir()).filePath("Presets"); }
+
+int AppController::addMilkDropPresets(const QList<QUrl> &files) {
+    QDir().mkpath(milkDropUserDir());
+    int added = 0;
+    for (const QUrl &url : files) {
+        const QFileInfo info(url.toLocalFile());
+        if (info.suffix().compare("milk", Qt::CaseInsensitive) != 0) continue;
+        // Keep existing presets when two imports have the same name.
+        QString target = QDir(milkDropUserDir()).filePath(info.fileName());
+        for (int n = 2; QFileInfo::exists(target); ++n)
+            target = QDir(milkDropUserDir()).filePath(QString("%1 (%2).milk").arg(info.completeBaseName()).arg(n));
+        if (QFile::copy(info.filePath(), target)) ++added;
+    }
+    if (added) showBanner(added == 1 ? "Added 1 MilkDrop preset" : QString("Added %1 MilkDrop presets").arg(added), {}, "success");
+    return added;
+}
+
+void AppController::showMilkDropPresetsFolder() {
+    QDir().mkpath(milkDropUserDir());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(milkDropUserDir()));
 }
 
 void AppController::beginScratch(bool tape) {

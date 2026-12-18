@@ -5,6 +5,10 @@
     "pkgconf",
     "taglib",
     {
+      "name": "projectm",
+      "platform": "windows"
+    },
+    {
       "name": "ffmpeg",
       "default-features": false,
       "features": ["avcodec", "avformat", "swresample"]

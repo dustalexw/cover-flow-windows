@@ -214,6 +214,12 @@ public:
     // 8-track: the program (1–4) playing, and the Program button (on to the next one).
     Q_INVOKABLE int currentProgram() const;
     Q_INVOKABLE void nextProgram();
+    // MilkDrop (projectM): whether this build has it, its window, and the presets.
+    Q_INVOKABLE bool milkDropAvailable() const;
+    Q_INVOKABLE QString openMilkDrop();          // "" or why it couldn't open
+    Q_INVOKABLE QStringList milkDropPresets() const;
+    Q_INVOKABLE int addMilkDropPresets(const QList<QUrl> &files);
+    Q_INVOKABLE void showMilkDropPresetsFolder();
     // Scratching: the hand lands on the playing record (or tape), turns it, lets go.
     Q_INVOKABLE void beginScratch(bool tape = false);
     Q_INVOKABLE void scratchTo(double offsetSeconds);
@@ -258,6 +264,7 @@ private:
     LastFmScrobbler *m_lastfm = nullptr;
     int m_mediaRevision = 0;
     AnalogFX::Settings m_analogSettings;
+    QObject *m_milkDrop = nullptr;
     bool m_wasPlaying = false, m_scratching = false;
     QString m_cdLoadedAlbum, m_lastSideAlbum, m_lastProgramAlbum, m_lastTrackForSeek;
     bool m_lastSideB = false;

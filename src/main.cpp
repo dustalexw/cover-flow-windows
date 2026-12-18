@@ -16,6 +16,9 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTimer>
+#ifdef COVERFLOW_HAS_PROJECTM
+#include <QOpenGLWindow>
+#endif
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
@@ -79,6 +82,12 @@ int main(int argc, char *argv[]) {
         const int delay = qEnvironmentVariableIntValue("COVERFLOW_SCREENSHOT_DELAY");
         QTimer::singleShot(delay > 0 ? delay : 3000, &app, [&qml, shot] {
             for (QWindow *w : QGuiApplication::topLevelWindows()) {
+#ifdef COVERFLOW_HAS_PROJECTM
+                if (auto *gl = qobject_cast<QOpenGLWindow *>(w); gl && gl->isVisible()) {   // MilkDrop
+                    gl->grabFramebuffer().save(QString(shot).replace(".png", "-MilkDrop.png"));
+                    continue;
+                }
+#endif
                 auto *qw = qobject_cast<QQuickWindow *>(w);
                 if (!qw || !qw->isVisible()) continue;
                 const bool main = qw->title() == "Cover Flow";
