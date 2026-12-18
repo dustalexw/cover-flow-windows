@@ -5,6 +5,8 @@
 #include <QVector>
 #include <QUrl>
 #include <optional>
+#include <algorithm>
+#include <cmath>
 #include <QTimeZone>
 #include <QJsonObject>
 
@@ -31,6 +33,7 @@ struct AlbumAppearance {
     int sceneVariation = 0;
     std::optional<bool> sceneRefinement;
     std::optional<QString> refinementStyle, immersiveRefinementStyle;
+    double strength() const { return std::isfinite(sceneStrength) ? std::clamp(sceneStrength, 0.0, 1.0) : 0.55; }
     bool isDefault() const {
         return !backgroundHex && !textHex && !accentHex && sceneEnabled && qFuzzyCompare(sceneStrength, 0.55)
             && sceneVariation == 0 && !sceneRefinement && !refinementStyle && !immersiveRefinementStyle;

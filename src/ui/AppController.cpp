@@ -103,6 +103,7 @@ void AppController::syncImages() {
         ArtworkImageProvider::Entry e;
         e.artworkFile = a.artworkFile.value_or(QString());
         e.title = a.title; e.artist = a.artist; e.tintHex = a.tintHex.value_or(QString());
+        e.artworkKey = a.artworkKey();
         if (const AlbumImage *back = a.backImage()) e.backFile = back->file;
         for (const AlbumImage &d : a.imagesOfKind("disc")) {
             const int n = std::clamp(d.disc.value_or(1), 1, 9);
@@ -286,6 +287,70 @@ QVariantMap AppController::albumPalette(const QString &albumId) const {
         p = Palette::customized(p, a->appearance->backgroundHex.value_or(QString()), a->appearance->textHex.value_or(QString()),
                                 a->appearance->accentHex.value_or(QString()));
     return {{"background", p.background}, {"foreground", p.foreground}, {"secondary", p.secondary}, {"accent", p.accent}, {"dark", p.isDark()}};
+}
+
+static AlbumAppearance appearanceFromMap(const QVariantMap &m, AlbumAppearance base = {}) {
+    auto hex = [&](const char *key, std::optional<QString> &out) {
+        if (!m.contains(key)) return;
+        const QString v = m.value(key).toString().trimmed();
+        out = QColor::isValidColorName(v) && !v.isEmpty() ? std::optional<QString>(QColor(v).name()) : std::nullopt;
+    };
+    hex("backgroundHex", base.backgroundHex);
+    hex("textHex", base.textHex);
+    hex("accentHex", base.accentHex);
+    if (m.contains("sceneEnabled")) base.sceneEnabled = m.value("sceneEnabled").toBool();
+    if (m.contains("sceneStrength")) base.sceneStrength = std::clamp(m.value("sceneStrength").toDouble(), 0.0, 1.0);
+    if (m.contains("sceneVariation")) base.sceneVariation = std::max(0, m.value("sceneVariation").toInt());
+    return base;
+}
+
+static Palette::AlbumPalette automaticPalette(const Album &a) {
+    return a.artworkFile ? Palette::extract(ArtworkStore::decode(*a.artworkFile, 720))
+                         : Palette::fallback(a.tintHex.value_or(QString()), a.title, a.artist);
+}
+
+QVariantMap AppController::albumAppearance(const QString &albumId) const {
+    const Album *a = m_library->album(QUuid::fromString(albumId));
+    if (!a) return {};
+    const AlbumAppearance ap = a->appearance.value_or(AlbumAppearance());
+    const Palette::AlbumPalette automatic = automaticPalette(*a);
+    return {{"backgroundHex", ap.backgroundHex.value_or(QString())}, {"textHex", ap.textHex.value_or(QString())},
+            {"accentHex", ap.accentHex.value_or(QString())}, {"sceneEnabled", ap.sceneEnabled},
+            {"sceneStrength", ap.sceneStrength}, {"sceneVariation", ap.sceneVariation},
+            {"hasArtwork", bool(a->artworkFile)},
+            {"automatic", QVariantMap{{"background", automatic.background.name()}, {"text", automatic.foreground.name()},
+                                      {"accent", automatic.accent.name()}}}};
+}
+
+void AppController::setAlbumAppearance(const QString &albumId, const QVariantMap &appearance) {
+    const QUuid id = QUuid::fromString(albumId);
+    const Album *a = m_library->album(id);
+    if (!a) return;
+    m_library->setAppearance(id, appearance.isEmpty() ? std::nullopt
+                                                      : std::optional<AlbumAppearance>(appearanceFromMap(appearance, a->appearance.value_or(AlbumAppearance()))));
+}
+
+QVariantMap AppController::draftPalette(const QString &albumId, const QVariantMap &draft) const {
+    const Album *a = m_library->album(QUuid::fromString(albumId));
+    if (!a) return {};
+    const AlbumAppearance ap = appearanceFromMap(draft, a->appearance.value_or(AlbumAppearance()));
+    const Palette::AlbumPalette p = Palette::customized(automaticPalette(*a), ap.backgroundHex.value_or(QString()),
+                                                        ap.textHex.value_or(QString()), ap.accentHex.value_or(QString()));
+    return {{"background", p.background}, {"foreground", p.foreground}, {"secondary", p.secondary}, {"accent", p.accent}, {"dark", p.isDark()}};
+}
+
+QString AppController::sceneSource(const QString &albumId, const QVariantMap &draft) const {
+    const Album *a = m_library->album(QUuid::fromString(albumId));
+    if (!a || !a->artworkFile) return {};
+    const AlbumAppearance ap = appearanceFromMap(draft, a->appearance.value_or(AlbumAppearance()));
+    if (!ap.sceneEnabled) return {};
+    const Palette::AlbumPalette p = Palette::customized(automaticPalette(*a), ap.backgroundHex.value_or(QString()),
+                                                        ap.textHex.value_or(QString()), ap.accentHex.value_or(QString()));
+    auto hex = [](const QColor &c) { return c.name().mid(1); };
+    return QString("image://artwork/scene/%1/%2/%3/%4/%5/%6/%7/%8")
+        .arg(a->id.toString(QUuid::WithoutBraces), QString::number(a->artworkVersion), QString::number(ap.sceneVariation),
+             QString::number(std::lround(ap.strength() * 100)), hex(p.background), hex(p.foreground), hex(p.secondary))
+        .arg(hex(p.accent));
 }
 
 QString AppController::backdropTint(const QString &albumId, bool dark) const {

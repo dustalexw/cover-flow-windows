@@ -8,6 +8,8 @@
 #include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include "core/AlbumScene.h"
+#include <QElapsedTimer>
 #include <QtTest>
 
 using namespace MediaOrganizer;
@@ -26,6 +28,27 @@ class TestMedia : public QObject {
     Q_OBJECT
     QTemporaryDir m_data;
 private slots:
+    void growsASceneAroundTheCover() {
+        QImage cover(400, 400, QImage::Format_RGB32);
+        for (int y = 0; y < 400; ++y)
+            for (int x = 0; x < 400; ++x) cover.setPixelColor(x, y, QColor((x * 7) % 256, (y * 3) % 256, ((x ^ y) * 2) % 256));
+        QElapsedTimer t; t.start();
+        const QImage scene = AlbumScene::generate(cover, AlbumScene::stableHash("album-1-scene-v5-0"));
+        qInfo() << "scene in" << t.elapsed() << "ms";
+        QCOMPARE(scene.size(), QSize(AlbumScene::Width, AlbumScene::Height));
+        // The cover itself is kept, on the right.
+        const QRect r = AlbumScene::coverRect(400, 400);
+        QVERIFY(r.right() < AlbumScene::Width && r.center().x() > AlbumScene::Width / 2);
+        // Same seed, same scene.
+        QCOMPARE(AlbumScene::generate(cover, AlbumScene::stableHash("album-1-scene-v5-0")), scene);
+        // Rendered under a dark panel, every pixel keeps the text readable.
+        Palette::AlbumPalette colors{QColor("#101418"), QColor("#f4f1ea"), QColor("#b8b2a6"), QColor("#e0b25a")};
+        const QImage shown = AlbumScene::render(scene, colors, 1.0);
+        for (int y = 0; y < shown.height(); y += 37)
+            for (int x = 0; x < shown.width(); x += 41)
+                QVERIFY(Palette::contrast(shown.pixelColor(x, y), colors.foreground) >= 4.4);
+    }
+
     void initTestCase() { qputenv("COVERFLOW_DATA_DIR", m_data.path().toUtf8()); }
 
     void sanitizesPathComponents() {

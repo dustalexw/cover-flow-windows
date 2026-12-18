@@ -806,6 +806,15 @@ void LibraryStore::removeExtraImages(const QUuid &albumID, const QString &kind) 
     emit changed();
 }
 
+void LibraryStore::setAppearance(const QUuid &albumID, const std::optional<AlbumAppearance> &appearance) {
+    auto it = m_albumIndex.find(albumID);
+    if (it == m_albumIndex.end()) return;
+    Album &a = m_albums[*it];
+    if (appearance && !appearance->isDefault()) a.appearance = appearance; else a.appearance.reset();
+    scheduleSave();
+    emit changed();
+}
+
 QString automaticMedia(std::optional<int> year, const std::optional<QString> &genre) {
     if (genre) {
         static const QRegularExpression split(QStringLiteral("[^\\p{L}\\p{N}]+"));

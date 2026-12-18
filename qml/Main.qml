@@ -608,6 +608,7 @@ ApplicationWindow {
         if (state.indexOf("queue") >= 0) app.showQueue = true
         if (state.indexOf("select") >= 0) window.setSelection([app.albums.idAt(1), app.albums.idAt(2), app.albums.idAt(3)])
         if (state.indexOf("detail") >= 0) detail.openAlbum(first)
+        if (state.indexOf("colors") >= 0) detail.showAppearance()
         if (state.indexOf("lyrics") >= 0) lyricsWindow.showLyrics()
         if (state.indexOf("albumview") >= 0) showAlbumView()
         const v = /viz=(\d)/.exec(state)

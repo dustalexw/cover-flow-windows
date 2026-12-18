@@ -10,6 +10,7 @@ Popup {
     property var info: ({})
     property var colors: ({ background: Theme.panel, foreground: Theme.text, secondary: Theme.secondary, accent: Theme.accent, dark: Theme.dark })
     property var tracks: []
+    property string scene: ""
     signal editRequested(string albumId)
     signal findArtworkRequested(string albumId, string kind)
     signal removeRequested(var albumIds)
@@ -19,10 +20,12 @@ Popup {
         reload()
         open()
     }
+    function showAppearance() { appearance.start(albumId) }
     function reload() {
         info = app.albumInfo(albumId)
         if (!info.albumId) { close(); return }
         colors = app.albumPalette(albumId)
+        scene = app.sceneSource(albumId)
         tracks = app.albumTracks(albumId)
     }
     Connections {
@@ -64,6 +67,24 @@ Popup {
         radius: 10
         color: root.colors.background
         border.color: Qt.rgba(root.colors.foreground.r, root.colors.foreground.g, root.colors.foreground.b, 0.1)
+        clip: true
+        // The still scene grown from the cover (Colors & Scene); it only crops when resized.
+        Image {
+            id: sceneImage
+            // Cropped to fill, and slid so the cover grown into the scene sits under the
+            // panel's own artwork as closely as the crop allows.
+            readonly property real k: Math.max(parent.width / 2160, parent.height / 1320)
+            readonly property point artCentre: panelArt.mapToItem(parent, panelArt.width / 2, panelArt.height / 2)
+            width: 2160 * k; height: 1320 * k
+            x: Math.min(0, Math.max(parent.width - width, artCentre.x - 1663 * k))
+            y: Math.min(0, Math.max(parent.height - height, artCentre.y - 660 * k))
+            source: root.scene
+            sourceSize.width: 2160
+            asynchronous: true
+            cache: true
+            opacity: status === Image.Ready ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 350 } }
+        }
     }
 
     // Space toggles playback even when a button has focus.
@@ -140,6 +161,7 @@ Popup {
                         MenuItem { text: "Add to Queue"; onTriggered: app.addAlbumsToQueue([root.albumId]) }
                         MenuSeparator {}
                         MenuItem { text: "Edit Album Info…"; onTriggered: root.editRequested(root.albumId) }
+                        MenuItem { text: "Colors && Scene…"; onTriggered: appearance.start(root.albumId) }
                         MenuItem { text: "Find Artwork Online…"; onTriggered: root.findArtworkRequested(root.albumId, "front") }
                         MenuItem { text: "Find Back Cover && Disc Art Online…"; visible: !root.info.isDemo; height: visible ? implicitHeight : 0; onTriggered: root.findArtworkRequested(root.albumId, "back") }
                         Menu {
@@ -199,6 +221,7 @@ Popup {
         }
 
         Image {
+            id: panelArt
             Layout.alignment: Qt.AlignTop
             Layout.preferredWidth: 340
             Layout.preferredHeight: 340
@@ -353,4 +376,5 @@ Popup {
         onAccepted: kind === "front" ? app.replaceArtwork(root.albumId, selectedFile)
                                      : app.chooseExtraArtwork(root.albumId, kind, disc, selectedFile)
     }
+    AlbumAppearanceDialog { id: appearance }
 }

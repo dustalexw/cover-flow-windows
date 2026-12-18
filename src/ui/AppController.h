@@ -137,6 +137,13 @@ public:
     Q_INVOKABLE QVariantMap albumInfo(const QString &albumId) const;
     Q_INVOKABLE QVariantMap albumPalette(const QString &albumId) const;
     Q_INVOKABLE QString backdropTint(const QString &albumId, bool dark) const;
+    // Colors & Scene (AlbumAppearanceView): {backgroundHex, textHex, accentHex ("" = automatic),
+    // sceneEnabled, sceneStrength, sceneVariation, automatic: {background, text, accent}}.
+    Q_INVOKABLE QVariantMap albumAppearance(const QString &albumId) const;
+    Q_INVOKABLE void setAlbumAppearance(const QString &albumId, const QVariantMap &appearance);
+    // The panel colours and scene image for the album's saved appearance, or a draft of it.
+    Q_INVOKABLE QVariantMap draftPalette(const QString &albumId, const QVariantMap &draft) const;
+    Q_INVOKABLE QString sceneSource(const QString &albumId, const QVariantMap &draft = {}) const;
     Q_INVOKABLE void removeAlbums(const QStringList &albumIds);
     Q_INVOKABLE void removeTrack(const QString &trackId);
     Q_INVOKABLE void revealTrack(const QString &trackId);

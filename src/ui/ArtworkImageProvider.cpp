@@ -1,4 +1,10 @@
 #include "ArtworkImageProvider.h"
+#include "core/AlbumScene.h"
+#include "core/Palette.h"
+#include "core/Paths.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include "core/Artwork.h"
 #include "core/MediaArt.h"
 
@@ -41,7 +47,7 @@ QQuickImageResponse *ArtworkImageProvider::requestImageResponse(const QString &i
 }
 
 QImage ArtworkImageProvider::load(const QString &id, const QSize &requestedSize) {
-    static const QStringList routes = {"back", "disc", "booklet", "vinyl", "sheen", "cassette", "reel", "eight"};
+    static const QStringList routes = {"back", "disc", "booklet", "vinyl", "sheen", "cassette", "reel", "eight", "scene"};
     const QString first = id.section('/', 0, 0);
     const bool media = routes.contains(first);
     const QUuid albumID = QUuid::fromString(media ? id.section('/', 1, 1) : first);
@@ -110,6 +116,29 @@ QImage ArtworkImageProvider::render(const QString &id, int pixels, const Entry &
     }
     if (route == "sheen") return MediaArt::vinylSheen(std::min(pixels, 1100));
     if (route == "cassette") return MediaArt::cassetteShell(front(360), e.title, e.artist, parts.value(3, "smoked"), std::min(pixels, 1100));
+    if (route == "scene") {
+        // The quilted scene is slow to grow, so it is kept on disk per cover and variation;
+        // the colours are laid over it each time.
+        if (e.artworkFile.isEmpty()) return {};
+        const QString key = e.artworkKey + "-scene-v5-" + parts.value(3, "0");
+        const QString dir = QDir(Paths::artworkDir()).filePath("Scenes");
+        const QString file = QDir(dir).filePath(key + ".png");
+        QImage scene(file);
+        if (scene.isNull()) {
+            scene = AlbumScene::generate(ArtworkStore::decode(e.artworkFile, 1024), AlbumScene::stableHash(key));
+            if (scene.isNull()) return {};
+            QDir().mkpath(dir);
+            // One scene per album: drop the ones for older covers and variations.
+            const QString albumPrefix = e.artworkKey.section('-', 0, 4) + "-";
+            for (const QFileInfo &old : QDir(dir).entryInfoList({albumPrefix + "*"}, QDir::Files))
+                if (old.fileName() != key + ".png") QFile::remove(old.filePath());
+            scene.save(file);
+        }
+        const Palette::AlbumPalette colors{QColor("#" + parts.value(5)), QColor("#" + parts.value(6)), QColor("#" + parts.value(7)), QColor("#" + parts.value(8))};
+        QImage shown = AlbumScene::render(scene, colors, parts.value(4, "55").toDouble() / 100);
+        if (pixels < shown.width()) shown = shown.scaledToWidth(std::max(pixels, 1100), Qt::SmoothTransformation);
+        return shown;
+    }
     if (route == "eight") return MediaArt::eightTrack(front(360), e.title, e.artist, parts.value(3).toInt(), std::min(pixels, 1100));
     if (route == "reel") return MediaArt::tapeReel(parts.value(1).toDouble() / 100.0, std::min(pixels, 360));
     return {};
