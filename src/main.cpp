@@ -1,9 +1,12 @@
 #include "audio/PlaybackEngine.h"
 #include "audio/Player.h"
 #include "core/LibraryStore.h"
+#include "ui/KaraokeController.h"
 #include "ui/AlbumModel.h"
 #include "ui/AppController.h"
 #include "ui/ArtworkImageProvider.h"
+#include "ui/VisualizerItem.h"
+#include "ui/MediaControls.h"
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -14,6 +17,9 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTimer>
+#ifdef COVERFLOW_HAS_PROJECTM
+#include <QOpenGLWindow>
+#endif
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
@@ -45,12 +51,24 @@ int main(int argc, char *argv[]) {
     auto *images = new ArtworkImageProvider;   // owned by the QML engine
     AppController controller(&library, &engine, &player, images);
 
+    VisualizerItem::setEngine(&engine);
+    qmlRegisterType<VisualizerItem>("CoverFlow.Native", 1, 0, "Visualizer");
+
+    // Outlives the QML engine, which reads it until the windows are gone.
+    KaraokeController karaoke(&library, &player);
     QQmlApplicationEngine qml;
     qml.addImageProvider("artwork", images);
     qml.rootContext()->setContextProperty("app", &controller);
     qml.rootContext()->setContextProperty("player", &player);
+    qml.rootContext()->setContextProperty("karaoke", &karaoke);
+    QObject::connect(&karaoke, &KaraokeController::message, &controller, &AppController::announce);
     QObject::connect(&qml, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     qml.load(QUrl("qrc:/qt/qml/CoverFlow/Main.qml"));
+
+    // Media keys and the Windows volume flyout / lock screen controls.
+    MediaControls mediaControls(&player, &library);
+    for (QObject *root : qml.rootObjects())
+        if (auto *w = qobject_cast<QQuickWindow *>(root)) { mediaControls.attach(w); break; }
 
     QObject::connect(&server, &QLocalServer::newConnection, &app, [&] {
         while (QLocalSocket *s = server.nextPendingConnection()) s->deleteLater();
@@ -69,6 +87,12 @@ int main(int argc, char *argv[]) {
         const int delay = qEnvironmentVariableIntValue("COVERFLOW_SCREENSHOT_DELAY");
         QTimer::singleShot(delay > 0 ? delay : 3000, &app, [&qml, shot] {
             for (QWindow *w : QGuiApplication::topLevelWindows()) {
+#ifdef COVERFLOW_HAS_PROJECTM
+                if (auto *gl = qobject_cast<QOpenGLWindow *>(w); gl && gl->isVisible()) {   // MilkDrop
+                    gl->grabFramebuffer().save(QString(shot).replace(".png", "-MilkDrop.png"));
+                    continue;
+                }
+#endif
                 auto *qw = qobject_cast<QQuickWindow *>(w);
                 if (!qw || !qw->isVisible()) continue;
                 const bool main = qw->title() == "Cover Flow";

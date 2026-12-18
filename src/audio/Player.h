@@ -4,6 +4,7 @@
 #include <QTimer>
 #include <QHash>
 #include <optional>
+#include <functional>
 
 class LibraryStore;
 class PlaybackEngine;
@@ -41,6 +42,10 @@ public:
     Q_INVOKABLE void next();
     Q_INVOKABLE void previous();
     Q_INVOKABLE void seek(double seconds);
+    // Swaps what a track plays from (karaoke stems); an empty result means the file.
+    void setPathResolver(std::function<QString(const QUuid &)> resolver) { m_resolver = std::move(resolver); }
+    // Reopens the current track where it is (after the resolver's answer changed).
+    void reloadCurrent();
     Q_INVOKABLE void skip(double delta) { seek(position() + delta); }
     Q_INVOKABLE void stop();
     Q_INVOKABLE void jumpTo(int queueIndex);
@@ -90,8 +95,10 @@ signals:
     void queueChanged();
     void errorChanged();
     void trackStarted(const QUuid &trackID);   // for scrobbling / lastPlayed
+    void seeked(double seconds);
 
 private:
+    std::function<QString(const QUuid &)> m_resolver;
     void load(int index, bool autoplay, double at = 0);
     void refreshUpcoming();
     qint64 tokenFor(int index);

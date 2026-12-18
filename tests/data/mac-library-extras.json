@@ -1,0 +1,60 @@
+{
+ "version": 1,
+ "tracks": [
+  {
+   "id": "6A3C0C55-6E86-4B53-9E54-4F0A8C6F9E11",
+   "fileURL": {
+    "relative": "file:///music/a.flac"
+   },
+   "title": "A",
+   "artist": "B",
+   "albumTitle": "C",
+   "duration": 10,
+   "dateAdded": 0,
+   "isDemo": false,
+   "missingMetadata": false,
+   "fingerprint": "x",
+   "futureTrackKey": 7
+  }
+ ],
+ "albums": [
+  {
+   "id": "0E0B5F1E-8C58-4F7E-9C67-3C1F2C9F6B22",
+   "groupKey": "g",
+   "title": "C",
+   "artist": "B",
+   "trackIDs": [
+    "6A3C0C55-6E86-4B53-9E54-4F0A8C6F9E11"
+   ],
+   "artworkVersion": 0,
+   "dateAdded": 0,
+   "isDemo": false,
+   "missingMetadata": false,
+   "userEdited": false,
+   "extraImages": [
+    {
+     "kind": "back",
+     "file": "x-back.jpg",
+     "pixelWidth": 10,
+     "pixelHeight": 10
+    },
+    {
+     "kind": "disc",
+     "file": "x-d1.png",
+     "disc": 1,
+     "pixelWidth": 5,
+     "pixelHeight": 5
+    }
+   ],
+   "formatImages": [
+    {
+     "kind": "front",
+     "file": "v.jpg",
+     "format": "vinyl",
+     "pixelWidth": 1,
+     "pixelHeight": 1
+    }
+   ]
+  }
+ ]
+}

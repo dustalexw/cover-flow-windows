@@ -10,6 +10,8 @@
 #include <QTimer>
 #include <QTimeZone>
 #include <QUrlQuery>
+#include <QRegularExpression>
+#include <QSet>
 #include <cmath>
 
 MusicLookupClient::MusicLookupClient(QNetworkAccessManager *nam, QObject *parent)
@@ -111,6 +113,218 @@ void MusicLookupClient::cover(const QUuid &releaseGroup, DataCallback done) {
     enqueue({url, 25 * 1024 * 1024, done});
 }
 
+// ---------- back covers, disc art, booklets ----------
+
+static bool archiveHost(const QUrl &url) {
+    const QString host = url.host().toLower();
+    return url.scheme() == "https" || url.scheme() == "http"
+        ? (host == "coverartarchive.org" || host == "archive.org" || host.endsWith(".archive.org")) : false;
+}
+
+static QUrl safeURL(const QString &s) {
+    QUrl url(s.trimmed());
+    if (!url.isValid() || (url.scheme() != "https" && url.scheme() != "http") || url.host().isEmpty()) return {};
+    if (url.scheme() == "http") url.setScheme("https");
+    return url;
+}
+
+static std::optional<int> discNumberIn(const QString &comment) {
+    static const QRegularExpression re("(?:disc|disk|cd|lp|vinyl|side)\\s*([0-9]{1,2})", QRegularExpression::CaseInsensitiveOption);
+    const auto m = re.match(comment);
+    if (!m.hasMatch()) return std::nullopt;
+    const int n = m.captured(1).toInt();
+    return n > 0 ? std::optional<int>(n) : std::nullopt;
+}
+
+QVector<ArtCandidate> MusicLookupClient::parseCoverCandidates(const QByteArray &json, const QString &note) {
+    QVector<ArtCandidate> out;
+    const QJsonArray images = QJsonDocument::fromJson(json).object()["images"].toArray();
+    QSet<int> discsTaken;
+    int nextDisc = 1, page = 0;
+    for (const QJsonValue &v : images) {
+        const QJsonObject o = v.toObject();
+        QSet<QString> types;
+        for (const QJsonValue &t : o["types"].toArray()) types.insert(t.toString().toLower());
+        const QJsonObject thumbs = o["thumbnails"].toObject();
+        QUrl url = safeURL(thumbs["1200"].toString(thumbs["large"].toString(o["image"].toString())));
+        if (!archiveHost(url)) continue;
+        QUrl preview = safeURL(thumbs["250"].toString(thumbs["small"].toString()));
+        if (!archiveHost(preview)) preview = QUrl();
+        const QString comment = o["comment"].toString().trimmed();
+        QStringList label;
+        if (!note.isEmpty()) label << note;
+        if (!comment.isEmpty()) label << comment;
+        ArtCandidate c{QString(), std::nullopt, url, preview, "Cover Art Archive", label.join(" · ")};
+        if (types.contains("front") || o["front"].toBool()) c.kind = "front";
+        else if (types.contains("back") || o["back"].toBool()) c.kind = "back";
+        else if (types.contains("spine")) c.kind = "spine";
+        else if (types.contains("booklet")) { c.kind = "booklet"; c.disc = ++page; c.note = note.isEmpty() ? "Chosen release" : note; }
+        else if (types.contains("medium")) {
+            int disc = discNumberIn(comment).value_or(nextDisc);
+            while (discsTaken.contains(disc)) ++disc;
+            discsTaken.insert(disc);
+            nextDisc = disc + 1;
+            c.kind = "disc"; c.disc = disc;
+        } else continue;
+        out.append(c);
+    }
+    return out;
+}
+
+QString MusicLookupClient::releaseIdInIndex(const QByteArray &json) {
+    const QString release = QJsonDocument::fromJson(json).object()["release"].toString();
+    return release.isEmpty() ? QString() : QUrl(release).fileName().toLower();
+}
+
+QVector<QPair<QString, QString>> MusicLookupClient::parseEditions(const QByteArray &json) {
+    struct Edition { QString id, label; bool back; int count; int order; };
+    QVector<Edition> list;
+    const QJsonArray releases = QJsonDocument::fromJson(json).object()["releases"].toArray();
+    for (int i = 0; i < releases.size(); ++i) {
+        const QJsonObject r = releases[i].toObject();
+        const QString id = r["id"].toString().toLower();
+        if (QUuid::fromString(id).isNull()) continue;
+        const QJsonObject art = r["cover-art-archive"].toObject();
+        const bool back = art["back"].toBool();
+        const int count = art["count"].toInt();
+        if (!back && count <= 1) continue;
+        QStringList parts;
+        const QString year = r["date"].toString().left(4);
+        if (!year.isEmpty()) parts << year;
+        if (!r["country"].toString().isEmpty()) parts << r["country"].toString();
+        if (!r["disambiguation"].toString().isEmpty()) parts << r["disambiguation"].toString();
+        list.append({id, parts.isEmpty() ? QStringLiteral("Other edition") : parts.join(" · "), back, count, i});
+    }
+    std::stable_sort(list.begin(), list.end(), [](const Edition &a, const Edition &b) {
+        if (a.back != b.back) return a.back;
+        if (a.count != b.count) return a.count > b.count;
+        return a.order < b.order;
+    });
+    QVector<QPair<QString, QString>> out;
+    for (const Edition &e : list) out.append({e.id, e.label});
+    return out;
+}
+
+QUrl MusicLookupClient::audioDBSearchURL(const QString &title, const QString &artist) {
+    return withQuery(QString("https://www.theaudiodb.com/api/v1/json/%1/searchalbum.php").arg(AudioDBKey),
+                     {{"s", artist.trimmed()}, {"a", title.trimmed()}});
+}
+
+QVector<ArtCandidate> MusicLookupClient::parseAudioDBCandidates(const QByteArray &json) {
+    QVector<ArtCandidate> out;
+    const QJsonArray albums = QJsonDocument::fromJson(json).object()["album"].toArray();
+    if (albums.isEmpty()) return out;
+    const QJsonObject a = albums.first().toObject();
+    auto add = [&](const char *field, const QString &kind, const QString &note = {}) {
+        const QUrl url = safeURL(a[field].toString());
+        if (url.isEmpty()) return;
+        out.append({kind, kind == "disc" ? std::optional<int>(1) : std::nullopt, url, QUrl(url.toString() + "/small"), "TheAudioDB", note});
+    };
+    add("strAlbumThumbHQ", "front", "High quality");
+    add("strAlbumThumb", "front");
+    add("strAlbumBack", "back");
+    add("strAlbumSpine", "spine");
+    add("strAlbumCDart", "disc");
+    return out;
+}
+
+QVector<ArtCandidate> MusicLookupClient::parseFanartCandidates(const QByteArray &json, const QString &releaseGroup) {
+    const QJsonObject albums = QJsonDocument::fromJson(json).object()["albums"].toObject();
+    QJsonObject album = albums[releaseGroup].toObject();
+    if (album.isEmpty())
+        for (auto it = albums.begin(); it != albums.end(); ++it) if (it.key().toLower() == releaseGroup.toLower()) album = it->toObject();
+    auto items = [&](const char *field, const QString &kind) {
+        QVector<QPair<int, ArtCandidate>> list;
+        for (const QJsonValue &v : album[field].toArray()) {
+            const QJsonObject o = v.toObject();
+            const QUrl url = safeURL(o["url"].toString());
+            if (url.isEmpty()) continue;
+            const int likes = o["likes"].isString() ? o["likes"].toString().toInt() : o["likes"].toInt();
+            const int disc = o["disc"].isString() ? o["disc"].toString().toInt() : o["disc"].toInt();
+            const QUrl preview(url.toString().replace("/fanart/", "/preview/"));
+            list.append({likes, {kind, kind == "disc" ? std::optional<int>(std::max(1, disc)) : std::nullopt, url, preview, "fanart.tv",
+                                 likes == 1 ? QStringLiteral("1 like") : QString("%1 likes").arg(likes)}});
+        }
+        std::stable_sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+        QVector<ArtCandidate> out;
+        for (const auto &p : list) out.append(p.second);
+        return out;
+    };
+    return items("albumcover", "front") + items("cdart", "disc");
+}
+
+MusicLookupClient::Choices MusicLookupClient::defaultChoices(const QVector<ArtCandidate> &candidates) {
+    Choices c;
+    for (const ArtCandidate &a : candidates) if (a.kind == "front") { c.front = a; break; }
+    for (const ArtCandidate &a : candidates) if (a.kind == "back" && a.source == "Cover Art Archive") { c.back = a; break; }
+    if (!c.back) for (const ArtCandidate &a : candidates) if (a.kind == "back") { c.back = a; break; }
+    auto perDisc = [&](const QString &source) {
+        QMap<int, ArtCandidate> m;
+        for (const ArtCandidate &a : candidates)
+            if (a.kind == "disc" && a.source == source && !m.contains(a.disc.value_or(1))) m.insert(a.disc.value_or(1), a);
+        return m;
+    };
+    const auto scans = perDisc("Cover Art Archive");
+    const auto fanart = perDisc("fanart.tv");
+    const auto cutOuts = fanart.isEmpty() ? perDisc("TheAudioDB") : fanart;
+    c.discs = !cutOuts.isEmpty() && cutOuts.size() >= scans.size() ? cutOuts : scans;
+    return c;
+}
+
+void MusicLookupClient::image(const QUrl &url, DataCallback done) { enqueue({url, 25 * 1024 * 1024, std::move(done), 0, "image/*"}); }
+
+void MusicLookupClient::artCandidates(const ArtworkMatch &match, const QString &fanartKey, CandidatesCallback done) {
+    struct State { QVector<ArtCandidate> all; QStringList editions; QStringList labels; };
+    auto state = std::make_shared<State>();
+    const QString group = match.id.toString(QUuid::WithoutBraces).toLower();
+    const QString title = match.title, artist = match.artist, key = fanartKey.trimmed();
+    // Last: fanart.tv, then hand everything back.
+    auto fanart = [this, state, group, key, done] {
+        if (key.isEmpty()) return done(state->all);
+        const QUrl url = withQuery("https://webservice.fanart.tv/v3/music/albums/" + group, {{"api_key", key}});
+        enqueue({url, 1024 * 1024, [state, group, done](QByteArray data, QString error) {
+            if (error.isEmpty()) state->all += parseFanartCandidates(data, group);
+            done(state->all);
+        }});
+    };
+    auto audioDB = [this, state, group, title, artist, fanart] {
+        const QUrl byGroup(QString("https://www.theaudiodb.com/api/v1/json/%1/album-mb.php?i=%2").arg(AudioDBKey, group));
+        enqueue({byGroup, 1024 * 1024, [this, state, title, artist, fanart](QByteArray data, QString error) {
+            const auto found = error.isEmpty() ? parseAudioDBCandidates(data) : QVector<ArtCandidate>();
+            if (!found.isEmpty()) { state->all += found; return fanart(); }
+            enqueue({audioDBSearchURL(title, artist), 1024 * 1024, [state, fanart](QByteArray data, QString error) {
+                if (error.isEmpty()) state->all += parseAudioDBCandidates(data);
+                fanart();
+            }});
+        }});
+    };
+    // Other editions' indexes, one after another.
+    auto next = std::make_shared<std::function<void()>>();
+    *next = [this, state, audioDB, next] {
+        if (state->editions.isEmpty()) { audioDB(); *next = nullptr; return; }
+        const QString id = state->editions.takeFirst(), label = state->labels.takeFirst();
+        enqueue({QUrl("https://coverartarchive.org/release/" + id), 2 * 1024 * 1024, [state, label, next](QByteArray data, QString error) {
+            if (error.isEmpty()) state->all += parseCoverCandidates(data, label);
+            if (*next) (*next)();
+        }, 0, "application/json"});
+    };
+    enqueue({QUrl("https://coverartarchive.org/release-group/" + group), 2 * 1024 * 1024,
+             [this, state, group, next](QByteArray index, QString error) {
+        const QString chosen = error.isEmpty() ? releaseIdInIndex(index) : QString();
+        if (error.isEmpty()) state->all += parseCoverCandidates(index, QString());
+        const QUrl browse("https://musicbrainz.org/ws/2/release?release-group=" + group + "&fmt=json&limit=100");
+        enqueue({browse, 4 * 1024 * 1024, [state, chosen, next](QByteArray data, QString error) {
+            if (error.isEmpty())
+                for (const auto &edition : parseEditions(data)) {
+                    if (edition.first == chosen) continue;
+                    if (state->editions.size() >= 5) break;
+                    state->editions << edition.first; state->labels << edition.second;
+                }
+            (*next)();
+        }});
+    }, 0, "application/json"});
+}
+
 void MusicLookupClient::enqueue(Request request) {
     m_queue.push_back(std::move(request));
     pump();
@@ -134,7 +348,7 @@ void MusicLookupClient::perform(Request request) {
     QNetworkRequest req(request.url);
     const QString host = request.url.host();
     req.setHeader(QNetworkRequest::UserAgentHeader, userAgent());
-    req.setRawHeader("Accept", host == "coverartarchive.org" ? "image/*" : "application/json");
+    req.setRawHeader("Accept", !request.accept.isEmpty() ? request.accept : host == "coverartarchive.org" ? QByteArray("image/*") : QByteArray("application/json"));
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     req.setTransferTimeout(25'000);

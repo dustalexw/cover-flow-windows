@@ -1,5 +1,6 @@
 #include "PlaybackEngine.h"
 #include "Decoder.h"
+#include "AnalogFX.h"
 
 #include <QAudioSink>
 #include <QAudioDevice>
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
+#include <vector>
 #include <mutex>
 #include <thread>
 #include <cmath>
@@ -32,7 +34,7 @@ struct Segment {
 class RingSource : public QIODevice {
 public:
     explicit RingSource(int rate, bool int16Output)
-        : m_rate(rate), m_int16(int16Output), m_decoder(rate) {
+        : m_rate(rate), m_int16(int16Output), m_decoder(rate), m_fx(rate) {
         open(QIODevice::ReadOnly);
         m_thread = std::thread([this] { run(); });
     }
@@ -107,10 +109,41 @@ public:
     QVector<float> recent(int count) const {
         std::lock_guard lock(m_mutex);
         QVector<float> out(count, 0.f);
-        const int have = int(m_history.size());
-        for (int i = 0; i < count && i < have; ++i) out[count - 1 - i] = m_history[have - 1 - i];
+        const qint64 have = std::min<qint64>(m_tapFrames, TapFrames);
+        for (int i = 0; i < count && i < have; ++i) {
+            const qint64 f = (m_tapFrames - 1 - i) % TapFrames;
+            out[count - 1 - i] = 0.5f * (m_tap[2 * f] + m_tap[2 * f + 1]);
+        }
         return out;
     }
+    // Stereo frames heard since *cursor (at most TapFrames), for the visualizer.
+    int tapSince(qint64 *cursor, QVector<float> &out) const {
+        std::lock_guard lock(m_mutex);
+        qint64 from = std::max(*cursor, m_tapFrames - TapFrames);
+        if (from > m_tapFrames) from = std::max<qint64>(0, m_tapFrames - 1024);
+        const int n = int(m_tapFrames - from);
+        out.resize(n * 2);
+        for (int i = 0; i < n; ++i) {
+            const qint64 f = (from + i) % TapFrames;
+            out[2 * i] = m_tap[2 * f]; out[2 * i + 1] = m_tap[2 * f + 1];
+        }
+        *cursor = m_tapFrames;
+        return n;
+    }
+
+    void setAnalog(const AnalogFX::Parameters &p) {
+        std::lock_guard lock(m_mutex);
+        m_fx.apply(p);
+        m_speed = std::clamp(std::isfinite(p.transportRate) ? p.transportRate : 1.0, 0.25, 4.0);
+    }
+    void spinUp(double seconds) { std::lock_guard lock(m_mutex); m_ramp = 0; m_rampSeconds = seconds; }
+    void setHeld(bool held) { std::lock_guard lock(m_mutex); m_held = held; m_cv.notify_all(); }
+    void setScratch(const AnalogFX::ScratchControl &c) {
+        std::lock_guard lock(m_mutex);
+        m_fx.setScratch(c, int(m_buffer.size() / FrameBytes));
+    }
+    // Seconds of music decoded past the play head (how far a held record can be pushed).
+    double aheadSeconds() const { std::lock_guard lock(m_mutex); return double(m_buffer.size() / FrameBytes) / m_rate; }
 
     bool isSequential() const override { return true; }
     qint64 bytesAvailable() const override { return 1 << 20; } // never signal EOF to the sink
@@ -122,28 +155,57 @@ protected:
         const int outFrameBytes = m_int16 ? Decoder::Channels * 2 : FrameBytes;
         qint64 frames = maxlen / outFrameBytes;
         const qint64 available = qint64(m_buffer.size()) / FrameBytes;
-        const qint64 take = std::min(frames, available);
-        const float *src = reinterpret_cast<const float *>(m_buffer.data());
+        const float *in = reinterpret_cast<const float *>(m_buffer.constData());
+        m_scratch.resize(size_t(frames * Decoder::Channels));
+        float *out = m_scratch.data();
+        // The turntable motor coming up to speed.
+        if (m_ramp < 1) m_ramp = std::min(1.0, m_ramp + double(frames) / (std::max(0.05, m_rampSeconds) * m_rate));
+        // Fast at first, easing into speed.
+        const double speed = m_speed * (m_ramp >= 1 ? 1.0 : 0.25 + 0.75 * (1 - (1 - m_ramp) * (1 - m_ramp)));
+        qint64 take = 0, produced = 0;
+        if (m_held) {
+            // The record is held by hand: the music waits; the analog chain plays the hand.
+        } else if (std::abs(speed - 1) < 1e-9 && m_frac == 0) {
+            take = produced = std::min(frames, available);
+            std::memcpy(out, in, size_t(take * FrameBytes));
+        } else {
+            // Varispeed: the turntable's speed against the record's, the pitch fader, spin-up.
+            double pos = m_frac;
+            for (; produced < frames; ++produced) {
+                const qint64 i0 = qint64(pos);
+                if (i0 + 1 >= available) break;
+                const float f = float(pos - double(i0));
+                out[2 * produced] = in[2 * i0] + (in[2 * i0 + 2] - in[2 * i0]) * f;
+                out[2 * produced + 1] = in[2 * i0 + 1] + (in[2 * i0 + 3] - in[2 * i0 + 1]) * f;
+                pos += speed;
+            }
+            take = std::min<qint64>(qint64(pos), available);
+            m_frac = pos - double(take);
+            if (produced < frames && m_endOfStream) { take = available; m_frac = 0; }
+        }
+        const qint64 silent = frames - produced;
+        std::fill(m_scratch.begin() + produced * Decoder::Channels, m_scratch.end(), 0.f);
+        // Music, then silence for an underrun or the end, through the analog chain.
+        const float *future = in + take * Decoder::Channels;
+        m_fx.process(out, int(frames), future, int(available - take));
+        const float *src = out;
         if (m_int16) {
             auto *dst = reinterpret_cast<qint16 *>(data);
-            for (qint64 i = 0; i < take * Decoder::Channels; ++i)
+            for (qint64 i = 0; i < frames * Decoder::Channels; ++i)
                 dst[i] = qint16(std::lround(std::clamp(src[i], -1.f, 1.f) * 32767.f));
         } else {
-            std::memcpy(data, src, size_t(take * FrameBytes));
+            std::memcpy(data, src, size_t(frames * FrameBytes));
         }
-        for (qint64 i = 0; i < take; i += 4) {             // decimated mono history for visualizers
-            m_history.push_back(0.5f * (src[2 * i] + src[2 * i + 1]));
+        for (qint64 i = 0; i < produced; ++i) {             // stereo tap for visualizers
+            const qint64 f = m_tapFrames++ % TapFrames;
+            m_tap[2 * f] = src[2 * i]; m_tap[2 * f + 1] = src[2 * i + 1];
         }
-        while (m_history.size() > 8192) m_history.pop_front();
         m_buffer.remove(0, take * FrameBytes);
         m_readFrame += take;
-        // Underrun or end: hand out silence so the device keeps a steady clock.
-        const qint64 silent = frames - take;
-        std::memset(data + take * outFrameBytes, 0, size_t(silent * outFrameBytes));
         // After the last track, keep the clock running through the trailing silence so
         // the end is reported once the final samples have actually been heard. (During
         // a mid-track underrun the clock must not move, or positions would drift.)
-        if (m_endOfStream && m_buffer.isEmpty()) m_readFrame += silent;
+        if (m_endOfStream && m_buffer.isEmpty() && !m_held) m_readFrame += silent;
         m_cv.notify_all();
         return frames * outFrameBytes;
     }
@@ -155,6 +217,7 @@ private:
         m_buffer.clear();
         m_segments.clear();
         m_readFrame = m_writeFrame = 0;
+        m_frac = 0;
         m_endOfStream = false;
         m_awaitingNext = false;
         m_tailToken = -1;
@@ -232,6 +295,10 @@ private:
     const int m_rate;
     const bool m_int16;
     Decoder m_decoder;
+    AnalogFX::DSP m_fx;
+    std::vector<float> m_scratch;
+    double m_speed = 1, m_frac = 0, m_ramp = 1, m_rampSeconds = 0.8;
+    bool m_held = false;
     mutable std::mutex m_mutex;
     std::condition_variable m_cv;
     std::thread m_thread;
@@ -240,7 +307,9 @@ private:
     std::optional<Command> m_command;
     QByteArray m_buffer;
     std::deque<Segment> m_segments;
-    std::deque<float> m_history;
+    static constexpr qint64 TapFrames = 8192;
+    std::vector<float> m_tap = std::vector<float>(TapFrames * 2, 0.f);
+    qint64 m_tapFrames = 0;
     QHash<qint64, QString> m_paths;
     qint64 m_readFrame = 0, m_writeFrame = 0;
     bool m_endOfStream = false;
@@ -277,6 +346,7 @@ void PlaybackEngine::startSink() {
     }
     m_format = format;
     m_source = std::make_unique<RingSource>(format.sampleRate(), int16);
+    m_source->setAnalog(m_analog);
     m_upcoming.clear();
     m_sink = new QAudioSink(device, format, this);
     m_sink->setBufferSize(format.bytesForDuration(150'000));   // 150 ms device buffer
@@ -300,14 +370,14 @@ bool PlaybackEngine::streamEnded() const { return m_streamEnded; }
 
 void PlaybackEngine::pause() {
     if (!m_sink || m_paused) return;
-    m_sink->suspend();
+    if (m_scratching) m_scratchResume = false; else m_sink->suspend();
     m_paused = true;
     emit stateChanged();
 }
 
 void PlaybackEngine::resume() {
     if (!m_sink || !m_paused) return;
-    m_sink->resume();
+    if (m_scratching) m_scratchResume = true; else m_sink->resume();
     m_paused = false;
     emit stateChanged();
 }
@@ -344,6 +414,50 @@ qint64 PlaybackEngine::currentToken() const { return m_reportedToken; }
 
 double PlaybackEngine::position() const { return std::max(0.0, m_lastPosition); }
 double PlaybackEngine::duration() const { return m_lastDuration; }
+
+void PlaybackEngine::setAnalog(const AnalogFX::Parameters &p) {
+    m_analog = p;
+    if (m_source) m_source->setAnalog(p);
+}
+
+void PlaybackEngine::spinUp(double seconds) {
+    if (m_source) m_source->spinUp(seconds);
+}
+
+void PlaybackEngine::beginScratch(bool tape) {
+    if (!m_source || !m_sink || m_scratching || m_reportedToken < 0) return;
+    m_scratching = true;
+    m_scratchTape = tape;
+    m_scratchResume = !m_paused;
+    m_scratchStart = position();
+    m_scratchOffset = 0;
+    m_source->setHeld(true);
+    m_source->setScratch({true, 0, tape, m_paused ? 0.0 : 1.0});
+    // The noise and the hand need the output running even when paused.
+    if (m_sink->state() == QAudio::SuspendedState) m_sink->resume();
+}
+
+void PlaybackEngine::scratchTo(double offsetSeconds) {
+    if (!m_scratching) return;
+    m_scratchOffset = std::clamp(offsetSeconds, -m_scratchStart, std::max(0.0, m_source->aheadSeconds() - 0.01));
+    m_source->setScratch({true, m_scratchOffset, m_scratchTape, 0});
+}
+
+void PlaybackEngine::endScratch() {
+    if (!m_scratching) return;
+    m_scratching = false;
+    m_source->setScratch({});
+    m_source->setHeld(false);
+    if (std::abs(m_scratchOffset) > 0.005) m_source->seekCurrent(m_scratchStart + m_scratchOffset);
+    if (!m_scratchResume && m_sink) m_sink->suspend();
+    emit positionChanged();
+}
+
+int PlaybackEngine::tapSince(qint64 *cursor, QVector<float> &stereo) const {
+    if (!m_source) { stereo.clear(); return 0; }
+    return m_source->tapSince(cursor, stereo);
+}
+int PlaybackEngine::sampleRate() const { return m_format.sampleRate() > 0 ? m_format.sampleRate() : 48000; }
 
 QVector<float> PlaybackEngine::recentSamples(int count) const {
     return m_source ? m_source->recent(count) : QVector<float>(count, 0.f);

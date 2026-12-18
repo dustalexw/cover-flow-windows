@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <QVector>
+#include "AnalogFX.h"
 
 class QAudioSink;
 class QMediaDevices;
@@ -50,6 +51,20 @@ public:
     void setVolume(double v);
     // Last few hundred ms of output, mono, for visualizers.
     QVector<float> recentSamples(int count) const;
+    // Interleaved stereo frames played since *cursor; updates *cursor.
+    int tapSince(qint64 *cursor, QVector<float> &stereo) const;
+    int sampleRate() const;
+    // Vinyl/cassette emulation for what plays next (glides, never clicks).
+    void setAnalog(const AnalogFX::Parameters &p);
+    const AnalogFX::Parameters &analog() const { return m_analog; }
+    // The turntable motor bringing the record up to speed over `seconds`.
+    void spinUp(double seconds);
+    // Scratching: the hand lands on the record (or tape), moves it `offsetSeconds` from
+    // where it was grabbed, and lets go (playback carries on from there).
+    void beginScratch(bool tape);
+    void scratchTo(double offsetSeconds);
+    void endScratch();
+    bool isScratching() const { return m_scratching; }
 
 signals:
     void stateChanged();
@@ -71,7 +86,10 @@ private:
     QMediaDevices *m_devices = nullptr;
     QAudioFormat m_format;
     double m_volume = 1.0;
+    AnalogFX::Parameters m_analog;
     bool m_paused = false;
+    bool m_scratching = false, m_scratchTape = false, m_scratchResume = false;
+    double m_scratchStart = 0, m_scratchOffset = 0;
     qint64 m_reportedToken = -1;
     double m_lastPosition = -1;
     double m_lastDuration = 0;

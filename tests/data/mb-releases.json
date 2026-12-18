@@ -1,0 +1,7 @@
+{"releases":[
+ {"id":"aaaa1111-0000-0000-0000-000000000001","date":"1997-06-16","country":"GB","cover-art-archive":{"back":true,"count":6}},
+ {"id":"bbbb2222-0000-0000-0000-000000000002","date":"1997","country":"US","cover-art-archive":{"back":false,"count":4}},
+ {"id":"cccc3333-0000-0000-0000-000000000003","cover-art-archive":{"back":false,"count":1}},
+ {"id":"dddd4444-0000-0000-0000-000000000004","date":"2017-06-23","disambiguation":"OKNOTOK","cover-art-archive":{"back":true,"count":12}},
+ {"id":"not-a-uuid","cover-art-archive":{"back":true,"count":3}}
+]}

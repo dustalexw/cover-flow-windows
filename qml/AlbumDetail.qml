@@ -10,8 +10,9 @@ Popup {
     property var info: ({})
     property var colors: ({ background: Theme.panel, foreground: Theme.text, secondary: Theme.secondary, accent: Theme.accent, dark: Theme.dark })
     property var tracks: []
+    property string scene: ""
     signal editRequested(string albumId)
-    signal findArtworkRequested(string albumId)
+    signal findArtworkRequested(string albumId, string kind)
     signal removeRequested(var albumIds)
 
     function openAlbum(id) {
@@ -19,10 +20,12 @@ Popup {
         reload()
         open()
     }
+    function showAppearance() { appearance.start(albumId) }
     function reload() {
         info = app.albumInfo(albumId)
         if (!info.albumId) { close(); return }
         colors = app.albumPalette(albumId)
+        scene = app.sceneSource(albumId)
         tracks = app.albumTracks(albumId)
     }
     Connections {
@@ -64,6 +67,24 @@ Popup {
         radius: 10
         color: root.colors.background
         border.color: Qt.rgba(root.colors.foreground.r, root.colors.foreground.g, root.colors.foreground.b, 0.1)
+        clip: true
+        // The still scene grown from the cover (Colors & Scene); it only crops when resized.
+        Image {
+            id: sceneImage
+            // Cropped to fill, and slid so the cover grown into the scene sits under the
+            // panel's own artwork as closely as the crop allows.
+            readonly property real k: Math.max(parent.width / 2160, parent.height / 1320)
+            readonly property point artCentre: panelArt.mapToItem(parent, panelArt.width / 2, panelArt.height / 2)
+            width: 2160 * k; height: 1320 * k
+            x: Math.min(0, Math.max(parent.width - width, artCentre.x - 1663 * k))
+            y: Math.min(0, Math.max(parent.height - height, artCentre.y - 660 * k))
+            source: root.scene
+            sourceSize.width: 2160
+            asynchronous: true
+            cache: true
+            opacity: status === Image.Ready ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 350 } }
+        }
     }
 
     // Space toggles playback even when a button has focus.
@@ -140,9 +161,25 @@ Popup {
                         MenuItem { text: "Add to Queue"; onTriggered: app.addAlbumsToQueue([root.albumId]) }
                         MenuSeparator {}
                         MenuItem { text: "Edit Album Info…"; onTriggered: root.editRequested(root.albumId) }
-                        MenuItem { text: "Find Artwork Online…"; onTriggered: root.findArtworkRequested(root.albumId) }
-                        MenuItem { text: "Replace Artwork…"; onTriggered: artworkPicker.open() }
+                        MenuItem { text: "Colors && Scene…"; onTriggered: appearance.start(root.albumId) }
+                        MenuItem { text: "Find Artwork Online…"; onTriggered: root.findArtworkRequested(root.albumId, "front") }
+                        MenuItem { text: "Find Back Cover && Disc Art Online…"; visible: !root.info.isDemo; height: visible ? implicitHeight : 0; onTriggered: root.findArtworkRequested(root.albumId, "back") }
+                        Menu {
+                            title: "Choose Artwork from File"
+                            MenuItem { text: "Front Cover…"; onTriggered: { artworkPicker.kind = "front"; artworkPicker.open() } }
+                            MenuItem { text: "Back Cover…"; onTriggered: { artworkPicker.kind = "back"; artworkPicker.open() } }
+                            Repeater {
+                                model: root.info.discNumbers || [1]
+                                MenuItem {
+                                    required property var modelData
+                                    text: (root.info.discNumbers || [1]).length > 1 ? "Disc " + modelData + " Art…" : "Disc Art…"
+                                    onTriggered: { artworkPicker.kind = "disc"; artworkPicker.disc = modelData; artworkPicker.open() }
+                                }
+                            }
+                            MenuItem { text: "Booklet Pages…"; onTriggered: bookletPicker.open() }
+                        }
                         MenuItem { text: "Remove Artwork"; enabled: !!root.info.hasArtwork && !root.info.isDemo; onTriggered: app.removeArtwork(root.albumId) }
+                        MenuItem { text: root.info.hasBooklet ? "Remove Back, Disc && Booklet Art" : "Remove Back && Disc Art"; visible: !!root.info.hasExtraImages; height: visible ? implicitHeight : 0; onTriggered: app.removeExtraArtwork(root.albumId) }
                         MenuSeparator {}
                         MenuItem { text: "Remove from Collection…"; onTriggered: root.removeRequested([root.albumId]) }
                     }
@@ -184,6 +221,7 @@ Popup {
         }
 
         Image {
+            id: panelArt
             Layout.alignment: Qt.AlignTop
             Layout.preferredWidth: 340
             Layout.preferredHeight: 340
@@ -291,12 +329,15 @@ Popup {
                 MenuItem { text: "Play Next"; onTriggered: app.playTrackNext(row.track.trackId) }
                 MenuItem { text: "Add to Queue"; onTriggered: app.addTrackToQueue(row.track.trackId) }
                 MenuSeparator {}
+                MenuItem { text: "Edit Track Info…"; onTriggered: editTrack.start(row.track.trackId) }
                 MenuItem { text: Qt.platform.os === "windows" ? "Show in Explorer" : "Show in Folder"; onTriggered: app.revealTrack(row.track.trackId) }
                 MenuSeparator {}
                 MenuItem { text: "Remove from Collection…"; onTriggered: { confirmTrack.track = row.track; confirmTrack.open() } }
             }
         }
     }
+
+    EditTrackDialog { id: editTrack }
 
     Dialog {
         id: confirmTrack
@@ -320,9 +361,20 @@ Popup {
     }
 
     FileDialog {
-        id: artworkPicker
-        title: "Choose Artwork"
+        id: bookletPicker
+        title: "Choose Booklet Pages (in page order by name)"
+        fileMode: FileDialog.OpenFiles
         nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff)"]
-        onAccepted: app.replaceArtwork(root.albumId, selectedFile)
+        onAccepted: app.chooseBookletPages(root.albumId, selectedFiles)
     }
+    FileDialog {
+        id: artworkPicker
+        property string kind: "front"
+        property int disc: 1
+        title: kind === "back" ? "Choose a Back Cover" : kind === "disc" ? "Choose Disc Art" : "Choose Artwork"
+        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff)"]
+        onAccepted: kind === "front" ? app.replaceArtwork(root.albumId, selectedFile)
+                                     : app.chooseExtraArtwork(root.albumId, kind, disc, selectedFile)
+    }
+    AlbumAppearanceDialog { id: appearance }
 }

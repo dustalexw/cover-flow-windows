@@ -2,6 +2,7 @@
 #include "core/LibraryScanner.h"
 #include "core/Paths.h"
 #include "core/Palette.h"
+#include "core/ExtraArtwork.h"
 #include "TestAudio.h"
 
 #include <QImage>
@@ -35,6 +36,39 @@ class TestLibrary : public QObject {
 private slots:
     void initTestCase() { qputenv("COVERFLOW_DATA_DIR", m_data.path().toUtf8()); }
 
+    void classifiesExtraArtwork() {
+        using ExtraArtwork::classify;
+        QCOMPARE(classify("Back.jpg")->kind, QString("back"));
+        QCOMPARE(classify("Album - Back Cover.png")->kind, QString("back"));
+        QVERIFY(!classify("Back in Black.jpg"));                 // keyword must end the name
+        QCOMPARE(classify("Back in Black - Back.jpg")->kind, QString("back"));
+        QCOMPARE(*classify("Album - CD2.jpg")->disc, 2);
+        QCOMPARE(*classify("Disc 1 Label.png")->disc, 1);
+        QCOMPARE(classify("cd.jpg")->kind, QString("disc"));
+        QVERIFY(!classify("cd.jpg")->disc);
+        QCOMPARE(*classify("Booklet 03.jpg")->disc, 3);
+        QCOMPARE(classify("Liner Notes 2.png")->kind, QString("booklet"));
+        QVERIFY(!classify("front.jpg"));
+        QVERIFY(!classify("back.txt"));
+        QCOMPARE(*ExtraArtwork::discFolderNumber("CD2"), 2);
+        QVERIFY(!ExtraArtwork::discFolderNumber("Scans"));
+    }
+    void importsBackAndDiscArt() {
+        QTemporaryDir music;
+        QDir(music.path()).mkpath("Album/Scans");
+        QVERIFY(writeWav(music.filePath("Album/01 One.wav"), 0.3));
+        QImage img(20, 20, QImage::Format_RGB32);
+        img.fill(Qt::green);
+        QVERIFY(img.save(music.filePath("Album/Scans/Back.jpg")));
+        QVERIFY(img.save(music.filePath("Album/CD.png")));
+        LibraryStore store;
+        store.importNow({music.filePath("Album")});
+        QCOMPARE(store.albums().size(), 1);
+        const Album &a = store.albums().front();
+        QVERIFY(a.backImage());
+        QCOMPARE(a.imagesOfKind("disc").size(), 1);
+        QCOMPARE(*a.imagesOfKind("disc").front().disc, 1);
+    }
     void textHelpers() {
         QCOMPARE(Text::normalizedKey("  Béyoncé   ＫＮＯＷＬＥＳ "), QString("beyonce knowles"));
         QVERIFY(Text::naturalCompare("Track 2", "track 10") < 0);

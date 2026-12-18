@@ -1,0 +1,10 @@
+{"release":"https://musicbrainz.org/release/AAAA1111-0000-0000-0000-000000000001","images":[
+ {"types":["Front"],"front":true,"back":false,"image":"http://coverartarchive.org/release/a/1.jpg","thumbnails":{"250":"http://coverartarchive.org/release/a/1-250.jpg","1200":"http://coverartarchive.org/release/a/1-1200.jpg"},"comment":""},
+ {"types":["Back","Spine"],"front":false,"back":true,"image":"https://coverartarchive.org/release/a/2.jpg","thumbnails":{},"comment":""},
+ {"types":["Booklet"],"image":"https://coverartarchive.org/release/a/3.jpg","thumbnails":{}},
+ {"types":["Booklet"],"image":"https://coverartarchive.org/release/a/4.jpg","thumbnails":{}},
+ {"types":["Medium"],"image":"https://coverartarchive.org/release/a/5.jpg","comment":"Disc 2"},
+ {"types":["Medium"],"image":"https://coverartarchive.org/release/a/6.jpg","comment":""},
+ {"types":["Medium"],"image":"https://evil.example.com/7.jpg"},
+ {"types":["Obi"],"image":"https://coverartarchive.org/release/a/8.jpg"}
+]}

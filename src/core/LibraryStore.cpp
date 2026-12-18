@@ -4,6 +4,7 @@
 #include "Paths.h"
 
 #include <QDir>
+#include <QRegularExpression>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -42,6 +43,13 @@ QString ImportReport::details() const {
         for (int i = 0; i < failed.size() && i < 2; ++i) shown << failed[i];
         parts << "Couldn’t read: " + shown.join("; ") + (failed.size() > 2 ? QString(" and %1 more").arg(failed.size() - 2) : QString());
     }
+    if (organized > 0)
+        parts << MediaOrganizer::pastTense(organizeMode) + " " + plural(organized, "file", "files") + " to your media folder";
+    if (!organizeFailures.isEmpty()) {
+        QStringList shown;
+        for (int i = 0; i < organizeFailures.size() && i < 2; ++i) shown << organizeFailures[i];
+        parts << "Left in place: " + shown.join("; ") + (organizeFailures.size() > 2 ? " …" : "");
+    }
     return parts.join(". ");
 }
 
@@ -65,6 +73,29 @@ QString pathFromURL(const QJsonValue &v) {
     return url.isLocalFile() ? QDir::cleanPath(url.toLocalFile()) : s;
 }
 QJsonObject urlObject(const QString &path) { return {{"relative", QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)}}; }
+const QStringList trackKeys = {"id", "fileURL", "title", "artist", "albumTitle", "albumArtist", "trackNumber", "discNumber",
+                               "duration", "year", "genre", "dateAdded", "isDemo", "missingMetadata", "fingerprint"};
+const QStringList albumKeys = {"id", "groupKey", "title", "artist", "year", "genre", "trackIDs", "artworkFile", "artworkPixelWidth",
+                               "artworkPixelHeight", "artworkVersion", "tintHex", "dateAdded", "lastPlayed", "isDemo",
+                               "missingMetadata", "userEdited", "appearance", "extraImages"};
+QJsonObject unknownKeys(const QJsonObject &o, const QStringList &known) {
+    QJsonObject out;
+    for (auto it = o.begin(); it != o.end(); ++it) if (!known.contains(it.key())) out.insert(it.key(), it.value());
+    return out;
+}
+QJsonObject imageJson(const AlbumImage &i) {
+    QJsonObject o{{"kind", i.kind}, {"file", i.file}, {"pixelWidth", i.pixelWidth}, {"pixelHeight", i.pixelHeight}};
+    put(o, "disc", opt(i.disc));
+    put(o, "format", opt(i.format));
+    return o;
+}
+AlbumImage imageFromJson(const QJsonObject &o) {
+    AlbumImage i;
+    i.kind = o["kind"].toString(); i.file = o["file"].toString();
+    i.disc = optInt(o, "disc"); i.pixelWidth = o["pixelWidth"].toInt(); i.pixelHeight = o["pixelHeight"].toInt();
+    i.format = optString(o, "format");
+    return i;
+}
 }
 
 QString LibraryStore::fingerprint(const QString &title, const QString &artist, const QString &album, double duration) {
@@ -75,9 +106,17 @@ QString LibraryStore::fingerprint(const QString &title, const QString &artist, c
 QJsonObject LibraryStore::toJson() const {
     QJsonArray albums, tracks;
     for (const Album &a : m_albums) {
-        QJsonObject o{{"id", uuidString(a.id)}, {"groupKey", a.groupKey}, {"title", a.title}, {"artist", a.artist},
-                      {"artworkVersion", a.artworkVersion}, {"dateAdded", toAppleTime(a.dateAdded)},
-                      {"isDemo", a.isDemo}, {"missingMetadata", a.missingMetadata}, {"userEdited", a.userEdited}};
+        QJsonObject o = a.extra;
+        for (const auto &[k, v] : std::initializer_list<std::pair<const char *, QJsonValue>>{
+                 {"id", uuidString(a.id)}, {"groupKey", a.groupKey}, {"title", a.title}, {"artist", a.artist},
+                 {"artworkVersion", a.artworkVersion}, {"dateAdded", toAppleTime(a.dateAdded)},
+                 {"isDemo", a.isDemo}, {"missingMetadata", a.missingMetadata}, {"userEdited", a.userEdited}})
+            o.insert(k, v);
+        if (a.extraImages) {
+            QJsonArray images;
+            for (const AlbumImage &i : *a.extraImages) images.append(imageJson(i));
+            o["extraImages"] = images;
+        }
         QJsonArray ids;
         for (const QUuid &id : a.trackIDs) ids.append(uuidString(id));
         o["trackIDs"] = ids;
@@ -102,9 +141,12 @@ QJsonObject LibraryStore::toJson() const {
         albums.append(o);
     }
     for (const Track &t : m_tracks) {
-        QJsonObject o{{"id", uuidString(t.id)}, {"fileURL", urlObject(t.path)}, {"title", t.title}, {"artist", t.artist},
-                      {"albumTitle", t.albumTitle}, {"duration", t.duration}, {"dateAdded", toAppleTime(t.dateAdded)},
-                      {"isDemo", t.isDemo}, {"missingMetadata", t.missingMetadata}, {"fingerprint", t.fingerprint}};
+        QJsonObject o = t.extra;
+        for (const auto &[k, v] : std::initializer_list<std::pair<const char *, QJsonValue>>{
+                 {"id", uuidString(t.id)}, {"fileURL", urlObject(t.path)}, {"title", t.title}, {"artist", t.artist},
+                 {"albumTitle", t.albumTitle}, {"duration", t.duration}, {"dateAdded", toAppleTime(t.dateAdded)},
+                 {"isDemo", t.isDemo}, {"missingMetadata", t.missingMetadata}, {"fingerprint", t.fingerprint}})
+            o.insert(k, v);
         put(o, "albumArtist", opt(t.albumArtist));
         put(o, "trackNumber", opt(t.trackNumber));
         put(o, "discNumber", opt(t.discNumber));
@@ -133,6 +175,7 @@ bool LibraryStore::fromJson(const QJsonObject &root) {
         t.dateAdded = fromAppleTime(o["dateAdded"].toDouble());
         t.isDemo = o["isDemo"].toBool(); t.missingMetadata = o["missingMetadata"].toBool();
         t.fingerprint = o["fingerprint"].toString();
+        t.extra = unknownKeys(o, trackKeys);
         tracks.append(t);
     }
     for (const QJsonValue &v : root["albums"].toArray()) {
@@ -162,6 +205,12 @@ bool LibraryStore::fromJson(const QJsonObject &root) {
             ap.immersiveRefinementStyle = optString(p, "immersiveRefinementStyle");
             a.appearance = ap;
         }
+        if (o["extraImages"].isArray()) {
+            QVector<AlbumImage> images;
+            for (const QJsonValue &i : o["extraImages"].toArray()) images.append(imageFromJson(i.toObject()));
+            a.extraImages = images;
+        }
+        a.extra = unknownKeys(o, albumKeys);
         albums.append(a);
     }
     m_albums = albums;
@@ -297,7 +346,7 @@ QVector<const Album *> LibraryStore::visibleAlbums(const QString &search, SortOr
 // ---------- import ----------
 
 namespace {
-struct ScannedFile { QString path; LibraryScanner::Result result; };
+struct ScannedFile { QString path; LibraryScanner::Result result; QString extrasKey; QVector<ExtraArtwork::Found> extras; };
 }
 
 ImportReport LibraryStore::importNow(const QStringList &paths, const std::function<void(int, int, QString)> &progress) {
@@ -307,6 +356,7 @@ ImportReport LibraryStore::importNow(const QStringList &paths, const std::functi
     report.found = audio.size();
     report.unsupported = unsupported;
     QSet<QUuid> touched;
+    QSet<QString> extrasDone;
     const QDateTime now = QDateTime::currentDateTimeUtc();
     for (int i = 0; i < audio.size(); ++i) {
         const QString path = audio[i];
@@ -368,11 +418,28 @@ ImportReport LibraryStore::importNow(const QStringList &paths, const std::functi
                 ++album.artworkVersion;
             }
         }
+        // Back covers, disc art and booklets: once per folder and disc.
+        const QString extrasKey = folder + "|" + QString::number(t.discNumber.value_or(1));
+        if (!extrasDone.contains(extrasKey)) {
+            extrasDone.insert(extrasKey);
+            const auto extras = m_prescannedExtras.contains(extrasKey) ? m_prescannedExtras.value(extrasKey)
+                                                                       : ExtraArtwork::read(path, t.discNumber.value_or(1));
+            for (const ExtraArtwork::Found &f : extras) {
+                const bool have = album.extraImages && std::any_of(album.extraImages->begin(), album.extraImages->end(),
+                    [&](const AlbumImage &i) { return i.kind == f.kind && i.disc == f.disc && !i.format; });
+                if (have) continue;
+                if (auto saved = ArtworkStore::save(f.data, album.id)) {
+                    if (!album.extraImages) album.extraImages = QVector<AlbumImage>();
+                    album.extraImages->append({f.kind, saved->fileName, f.disc, saved->width, saved->height, std::nullopt});
+                }
+            }
+        }
         touched.insert(album.id);
         m_tracks.append(t);
         m_trackIndex[t.id] = m_tracks.size() - 1;
         m_knownPaths.insert(path);
         m_knownFingerprints.insert(t.fingerprint);
+        report.addedTracks.append(t.id);
         ++report.added;
     }
     for (Album &a : m_albums) if (touched.contains(a.id)) finalizeAlbum(a);
@@ -395,11 +462,22 @@ bool LibraryStore::importPaths(const QStringList &paths) {
         QStringList audio, unsupported;
         LibraryScanner::enumerate(roots, &audio, &unsupported);
         QVector<ScannedFile> out;
+        QSet<QString> extrasSeen;
         for (int i = 0; i < audio.size(); ++i) {
             QMetaObject::invokeMethod(this, [this, i, n = audio.size(), name = QFileInfo(audio[i]).fileName()] {
                 emit importProgress(i, n, name);
             }, Qt::QueuedConnection);
-            out.append({audio[i], LibraryScanner::read(audio[i])});
+            ScannedFile file{audio[i], LibraryScanner::read(audio[i]), {}, {}};
+            if (file.result.metadata) {
+                const int disc = file.result.metadata->discNumber.value_or(1);
+                const QString key = QDir::cleanPath(QFileInfo(audio[i]).absolutePath()) + "|" + QString::number(disc);
+                if (!extrasSeen.contains(key)) {
+                    extrasSeen.insert(key);
+                    file.extrasKey = key;
+                    file.extras = ExtraArtwork::read(audio[i], disc);
+                }
+            }
+            out.append(file);
         }
         for (const QString &u : unsupported) out.append({u, {std::nullopt, QString(), true}});
         return out;
@@ -409,16 +487,129 @@ bool LibraryStore::importPaths(const QStringList &paths) {
         // Apply: reuse importNow's grouping by feeding it prescanned results through a cache.
         const QVector<ScannedFile> scanned = watcher->result();
         QHash<QString, LibraryScanner::Result> cache;
-        for (const ScannedFile &f : scanned) cache.insert(f.path, f.result);
+        QHash<QString, QVector<ExtraArtwork::Found>> extras;
+        for (const ScannedFile &f : scanned) {
+            cache.insert(f.path, f.result);
+            if (!f.extrasKey.isEmpty()) extras.insert(f.extrasKey, f.extras);
+        }
         m_prescanned = std::move(cache);
-        const ImportReport report = importNow(roots);
+        m_prescannedExtras = std::move(extras);
+        ImportReport report = importNow(roots);
         m_prescanned.clear();
-        m_importing = false;
+        m_prescannedExtras.clear();
         saveNow();
         emit changed();
+        // Organize after the albums are settled, so folders use the final album artist
+        // (for example "Various Artists") rather than each track's own.
+        if (m_media.keepOrganized && !report.addedTracks.isEmpty()) {
+            const QSet<QUuid> ids(report.addedTracks.begin(), report.addedTracks.end());
+            const MediaOrganizer::Mode mode = m_media.mode;
+            organize(ids, [this, report, mode](const MediaOrganizer::Outcome &outcome) mutable {
+                report.organized = outcome.moved.size();
+                report.organizeMode = outcome.copiedInstead > 0 && outcome.copiedInstead == outcome.moved.size() ? MediaOrganizer::Mode::Copy : mode;
+                report.organizeFailures = outcome.failures;
+                m_importing = false;
+                emit importFinished(report.headline(), report.details());
+            });
+            return;
+        }
+        m_importing = false;
         emit importFinished(report.headline(), report.details());
     });
     watcher->setFuture(future);
+    return true;
+}
+
+// ---------- keep media organized ----------
+
+QVector<MediaOrganizer::Item> LibraryStore::organizeItems(const QSet<QUuid> &trackIDs) const {
+    QVector<MediaOrganizer::Item> items;
+    for (const Album &album : m_albums) {
+        const auto list = tracksOf(album);
+        QSet<int> discs;
+        for (const Track *t : list) discs.insert(t->discNumber.value_or(1));
+        for (const Track *t : list) {
+            if (!trackIDs.contains(t->id) || t->isDemo) continue;
+            items.append({t->id, t->path, album.artist, album.title, t->title, t->discNumber, t->trackNumber, discs.size() > 1});
+        }
+    }
+    return items;
+}
+
+QSet<QUuid> LibraryStore::tracksOutsideMediaFolder() const {
+    QSet<QUuid> out;
+    const QString folder = m_media.folder.isEmpty() ? MediaOrganizer::defaultFolder() : m_media.folder;
+    for (const Track &t : m_tracks)
+        if (!t.isDemo && QFileInfo::exists(t.path) && !MediaOrganizer::isInside(t.path, folder)) out.insert(t.id);
+    return out;
+}
+
+void LibraryStore::applyOrganized(const MediaOrganizer::Outcome &outcome) {
+    for (auto it = outcome.moved.begin(); it != outcome.moved.end(); ++it) {
+        auto idx = m_trackIndex.find(it.key());
+        if (idx == m_trackIndex.end()) continue;
+        Track &t = m_tracks[*idx];
+        m_knownPaths.remove(QDir::cleanPath(t.path));
+        t.path = it.value();
+        m_knownPaths.insert(QDir::cleanPath(t.path));
+    }
+    if (!outcome.moved.isEmpty()) { saveNow(); emit changed(); }
+}
+
+bool LibraryStore::organize(const QSet<QUuid> &trackIDs, std::function<void(const MediaOrganizer::Outcome &)> done) {
+    const QVector<MediaOrganizer::Item> items = organizeItems(trackIDs);
+    if (items.isEmpty()) { done({}); return false; }
+    const QString folder = m_media.folder.isEmpty() ? MediaOrganizer::defaultFolder() : m_media.folder;
+    const MediaOrganizer::Mode mode = m_media.mode;
+    const QString verb = mode == MediaOrganizer::Mode::Copy ? "Copying" : "Moving";
+    auto *watcher = new QFutureWatcher<MediaOrganizer::Outcome>(this);
+    connect(watcher, &QFutureWatcher<MediaOrganizer::Outcome>::finished, this, [this, watcher, done] {
+        watcher->deleteLater();
+        const MediaOrganizer::Outcome outcome = watcher->result();
+        applyOrganized(outcome);
+        done(outcome);
+    });
+    watcher->setFuture(QtConcurrent::run([this, items, folder, mode, verb] {
+        return MediaOrganizer::perform(items, folder, mode, [this, verb](int i, int n, const QString &name) {
+            if (i >= n) return;
+            QMetaObject::invokeMethod(this, [this, i, n, verb, name] {
+                emit importProgress(i, n, verb + " " + name);
+            }, Qt::QueuedConnection);
+        });
+    }));
+    return true;
+}
+
+bool LibraryStore::organizeExisting() {
+    if (m_importing.exchange(true)) {
+        emit importFinished("An import is already running. Try again when it finishes.", QString());
+        return false;
+    }
+    const QSet<QUuid> ids = tracksOutsideMediaFolder();
+    if (ids.isEmpty()) {
+        m_importing = false;
+        emit importFinished("Everything in your collection is already in your media folder.", QString());
+        return false;
+    }
+    const MediaOrganizer::Mode mode = m_media.mode;
+    emit importProgress(0, 0, "Preparing…");
+    organize(ids, [this, mode](const MediaOrganizer::Outcome &outcome) {
+        m_importing = false;
+        const int count = outcome.moved.size();
+        const MediaOrganizer::Mode used = outcome.copiedInstead > 0 && outcome.copiedInstead == count ? MediaOrganizer::Mode::Copy : mode;
+        QString headline = MediaOrganizer::pastTense(used) + " " + plural(count, "file", "files") + " to your media folder.";
+        QStringList details;
+        if (outcome.copiedInstead > 0 && outcome.copiedInstead < count)
+            details << QString("%1 couldn’t be moved, so they were copied").arg(outcome.copiedInstead);
+        if (!outcome.failures.isEmpty()) {
+            QStringList shown;
+            for (int i = 0; i < outcome.failures.size() && i < 2; ++i) shown << outcome.failures[i];
+            details << QString("%1 couldn’t be organized and stay where they were: ").arg(outcome.failures.size())
+                           + shown.join("; ") + (outcome.failures.size() > 2 ? " …" : "");
+        }
+        if (count == 0 && !outcome.failures.isEmpty()) headline = "Nothing could be organized.";
+        emit importFinished(headline, details.join(". "));
+    });
     return true;
 }
 
@@ -435,8 +626,11 @@ void LibraryStore::removeTracks(const QVector<QUuid> &trackIDs) {
     for (const Track &t : m_tracks)
         if (remove.contains(t.id) && t.isDemo) QFile::remove(t.path);   // generated demo audio only
     m_tracks.erase(std::remove_if(m_tracks.begin(), m_tracks.end(), [&](const Track &t) { return remove.contains(t.id); }), m_tracks.end());
-    for (const Album &a : m_albums)
-        if (a.trackIDs.isEmpty() && a.artworkFile) ArtworkStore::remove(*a.artworkFile);
+    for (const Album &a : m_albums) {
+        if (!a.trackIDs.isEmpty()) continue;
+        if (a.artworkFile) ArtworkStore::remove(*a.artworkFile);
+        if (a.extraImages) for (const AlbumImage &i : *a.extraImages) ArtworkStore::remove(i.file);
+    }
     m_albums.erase(std::remove_if(m_albums.begin(), m_albums.end(), [](const Album &a) { return a.trackIDs.isEmpty(); }), m_albums.end());
     rebuildIndexes();
     for (Album &a : m_albums) if (affected.contains(a.id)) finalizeAlbum(a);
@@ -449,6 +643,36 @@ void LibraryStore::removeAlbums(const QVector<QUuid> &albumIDs) {
     QVector<QUuid> trackIDs;
     for (const QUuid &id : albumIDs) if (const Album *a = album(id)) trackIDs += a->trackIDs;
     removeTracks(trackIDs);
+}
+
+bool LibraryStore::hasDemoContent() const {
+    return std::any_of(m_albums.begin(), m_albums.end(), [](const Album &a) { return a.isDemo; });
+}
+
+void LibraryStore::removeDemoContent() {
+    QVector<QUuid> ids;
+    for (const Album &a : m_albums) if (a.isDemo) ids.append(a.id);
+    if (!ids.isEmpty()) removeAlbums(ids);
+}
+
+void LibraryStore::addGenerated(const QVector<Album> &albums, const QVector<Track> &tracks) {
+    // Earlier demo albums go, but their audio stays: the new files have just replaced it.
+    QVector<QUuid> old;
+    for (const Album &a : m_albums) if (a.isDemo) old.append(a.id);
+    if (!old.isEmpty()) {
+        const QSet<QUuid> drop(old.begin(), old.end());
+        QSet<QUuid> dropTracks;
+        for (const Album &a : m_albums) if (drop.contains(a.id)) for (const QUuid &t : a.trackIDs) dropTracks.insert(t);
+        for (const Album &a : m_albums) if (drop.contains(a.id) && a.artworkFile) ArtworkStore::remove(*a.artworkFile);
+        m_albums.erase(std::remove_if(m_albums.begin(), m_albums.end(), [&](const Album &a) { return drop.contains(a.id); }), m_albums.end());
+        m_tracks.erase(std::remove_if(m_tracks.begin(), m_tracks.end(), [&](const Track &t) { return dropTracks.contains(t.id); }), m_tracks.end());
+        emit tracksRemoved(QVector<QUuid>(dropTracks.begin(), dropTracks.end()));
+    }
+    m_tracks += tracks;
+    m_albums += albums;
+    rebuildIndexes();
+    saveNow();
+    emit changed();
 }
 
 void LibraryStore::removeAll() {
@@ -494,6 +718,15 @@ void LibraryStore::updateAlbumInfo(const QUuid &albumID, const QString &title, c
     Album &a = m_albums[*it];
     a.title = title.trimmed(); a.artist = artist.trimmed(); a.year = year; a.genre = genre;
     a.userEdited = true;
+    a.missingMetadata = false;
+    for (const QUuid &id : a.trackIDs) {
+        auto t = m_trackIndex.find(id);
+        if (t == m_trackIndex.end()) continue;
+        Track &tr = m_tracks[*t];
+        tr.albumTitle = a.title;
+        if (tr.artist == "Unknown Artist" && a.artist != "Various Artists") tr.artist = a.artist;
+        tr.missingMetadata = false;
+    }
     scheduleSave();
     emit changed();
 }
@@ -504,4 +737,101 @@ void LibraryStore::updateAppearance(const QUuid &albumID, const std::optional<Al
     m_albums[*it].appearance = (appearance && appearance->isDefault()) ? std::nullopt : appearance;
     scheduleSave();
     emit changed();
+}
+
+const Album *LibraryStore::albumOfTrack(const QUuid &trackID) const {
+    for (const Album &a : m_albums) if (a.trackIDs.contains(trackID)) return &a;
+    return nullptr;
+}
+
+void LibraryStore::updateTrackInfo(const QUuid &trackID, const QString &title, const QString &artist,
+                                   std::optional<int> trackNumber, std::optional<int> discNumber,
+                                   std::optional<int> year, std::optional<QString> genre) {
+    auto it = m_trackIndex.find(trackID);
+    if (it == m_trackIndex.end()) return;
+    Track &t = m_tracks[*it];
+    if (!title.trimmed().isEmpty()) t.title = title.trimmed();
+    if (!artist.trimmed().isEmpty()) t.artist = artist.trimmed();
+    t.trackNumber = trackNumber;
+    t.discNumber = discNumber;
+    t.year = year;
+    t.genre = genre;
+    t.missingMetadata = false;
+    for (Album &a : m_albums) if (a.trackIDs.contains(trackID)) { finalizeAlbum(a); break; }
+    scheduleSave();
+    emit changed();
+}
+
+void LibraryStore::setTrackPath(const QUuid &trackID, const QString &path) {
+    auto it = m_trackIndex.find(trackID);
+    if (it == m_trackIndex.end()) return;
+    m_knownPaths.remove(QDir::cleanPath(m_tracks[*it].path));
+    m_tracks[*it].path = QDir::cleanPath(path);
+    m_knownPaths.insert(m_tracks[*it].path);
+    scheduleSave();
+}
+
+bool LibraryStore::addExtraImage(const QUuid &albumID, const QString &kind, std::optional<int> disc, const QByteArray &data, QString *error) {
+    auto it = m_albumIndex.find(albumID);
+    if (it == m_albumIndex.end()) return false;
+    auto saved = ArtworkStore::save(data, albumID, error);
+    if (!saved) return false;
+    Album &a = m_albums[*it];
+    QVector<AlbumImage> images = a.extraImages.value_or(QVector<AlbumImage>());
+    const int wantDisc = disc.value_or(1);
+    for (int i = images.size() - 1; i >= 0; --i)
+        if (images[i].kind == kind && !images[i].format && (kind == "back" || images[i].disc.value_or(1) == wantDisc)) {
+            ArtworkStore::remove(images[i].file);
+            images.remove(i);
+        }
+    images.append({kind, saved->fileName, kind == "back" ? std::nullopt : std::optional<int>(wantDisc), saved->width, saved->height, std::nullopt});
+    a.extraImages = images;
+    scheduleSave();
+    emit changed();
+    return true;
+}
+
+void LibraryStore::removeExtraImages(const QUuid &albumID, const QString &kind) {
+    auto it = m_albumIndex.find(albumID);
+    if (it == m_albumIndex.end()) return;
+    Album &a = m_albums[*it];
+    if (!a.extraImages) return;
+    QVector<AlbumImage> keep;
+    for (const AlbumImage &i : *a.extraImages) {
+        if (i.format || (!kind.isEmpty() && i.kind != kind)) keep.append(i);
+        else ArtworkStore::remove(i.file);
+    }
+    if (keep.isEmpty()) a.extraImages.reset(); else a.extraImages = keep;
+    scheduleSave();
+    emit changed();
+}
+
+void LibraryStore::setAppearance(const QUuid &albumID, const std::optional<AlbumAppearance> &appearance) {
+    auto it = m_albumIndex.find(albumID);
+    if (it == m_albumIndex.end()) return;
+    Album &a = m_albums[*it];
+    if (appearance && !appearance->isDefault()) a.appearance = appearance; else a.appearance.reset();
+    scheduleSave();
+    emit changed();
+}
+
+QString automaticMedia(std::optional<int> year, const std::optional<QString> &genre) {
+    if (genre) {
+        static const QRegularExpression split(QStringLiteral("[^\\p{L}\\p{N}]+"));
+        const QStringList words = genre->toLower().split(split, Qt::SkipEmptyParts);
+        auto any = [&](std::initializer_list<const char *> list) {
+            for (const char *w : list) if (words.contains(QLatin1String(w))) return true;
+            return false;
+        };
+        const QString lower = genre->toLower();
+        if (lower.contains("8-track") || lower.contains("8 track") || lower.contains("eight-track") || lower.contains("eight track")
+            || any({"8track", "eighttrack", "stereo8"})) return "eightTrack";
+        if (any({"vinyl", "lp", "lps", "45", "78", "record", "records"})) return "vinyl";
+        if (any({"cassette", "cassettes", "tape", "tapes", "mixtape", "k7"})) return "cassette";
+        if (any({"cd", "cds"})) return "cd";
+    }
+    if (!year || *year <= 1800) return "cd";
+    if (*year < 1980) return "vinyl";
+    if (*year < 1990) return "cassette";
+    return "cd";
 }

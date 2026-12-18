@@ -9,6 +9,9 @@ extern "C" {
 }
 
 #include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include "core/Karaoke.h"
 #include <algorithm>
 #include <cstring>
 
@@ -45,11 +48,29 @@ struct Decoder::Impl {
 Decoder::Decoder(int outputRate) : d(std::make_unique<Impl>()), m_rate(outputRate) {}
 Decoder::~Decoder() = default;
 
-bool Decoder::isOpen() const { return d->codec != nullptr; }
-void Decoder::close() { d->reset(); }
+bool Decoder::isOpen() const { return m_instrumental ? m_instrumental->isOpen() : d->codec != nullptr; }
+void Decoder::close() { d->reset(); m_instrumental.reset(); m_vocals.reset(); }
+
+bool Decoder::isStemFolder(const QString &path) {
+    const QDir dir(path);
+    return QFileInfo(path).isDir() && dir.exists("instrumental.wav") && dir.exists("vocals.wav");
+}
 
 bool Decoder::open(const QString &path, QString *error) {
     close();
+    if (isStemFolder(path)) {
+        const QDir dir(path);
+        m_instrumental = std::make_unique<Decoder>(m_rate);
+        m_vocals = std::make_unique<Decoder>(m_rate);
+        if (!m_instrumental->open(dir.filePath("instrumental.wav"), error)
+            || !m_vocals->open(dir.filePath("vocals.wav"), error)) {
+            m_error = m_instrumental->lastError().isEmpty() ? m_vocals->lastError() : m_instrumental->lastError();
+            close();
+            return false;
+        }
+        m_error.clear();
+        return true;
+    }
     auto fail = [&](const QString &message) {
         m_error = message;
         if (error) *error = message;
@@ -94,6 +115,18 @@ bool Decoder::open(const QString &path, QString *error) {
 
 qint64 Decoder::read(QByteArray &out, qint64 maxFrames) {
     if (!isOpen() || maxFrames <= 0) return 0;
+    if (m_instrumental) {
+        const qsizetype start = out.size();
+        const qint64 got = m_instrumental->read(out, maxFrames);
+        m_stemScratch.clear();
+        const qint64 other = m_vocals->read(m_stemScratch, got);
+        const float gi = Karaoke::Mix::instrumental(), gv = Karaoke::Mix::vocals();
+        float *dst = reinterpret_cast<float *>(out.data() + start);
+        const float *voc = reinterpret_cast<const float *>(m_stemScratch.constData());
+        for (qint64 i = 0; i < got * Channels; ++i)
+            dst[i] = dst[i] * gi + (i < other * Channels ? voc[i] * gv : 0.f);
+        return got;
+    }
     const qint64 frameBytes = Channels * qint64(sizeof(float));
     const qint64 wanted = maxFrames * frameBytes;
 
@@ -142,6 +175,7 @@ qint64 Decoder::read(QByteArray &out, qint64 maxFrames) {
 
 bool Decoder::seek(double seconds) {
     if (!isOpen()) return false;
+    if (m_instrumental) return m_instrumental->seek(seconds) && m_vocals->seek(seconds);
     const AVStream *s = d->fmt->streams[d->stream];
     const int64_t ts = av_rescale_q(int64_t(std::max(0.0, seconds) * AV_TIME_BASE), AV_TIME_BASE_Q, s->time_base);
     if (av_seek_frame(d->fmt, d->stream, ts, AVSEEK_FLAG_BACKWARD) < 0) return false;
@@ -185,6 +219,7 @@ bool Decoder::seek(double seconds) {
 }
 
 double Decoder::duration() const {
+    if (m_instrumental) return m_instrumental->duration();
     if (!d->fmt) return 0;
     const AVStream *s = d->fmt->streams[d->stream];
     if (s->duration != AV_NOPTS_VALUE) return s->duration * av_q2d(s->time_base);
@@ -193,10 +228,12 @@ double Decoder::duration() const {
 }
 
 QString Decoder::codecName() const {
+    if (m_instrumental) return m_instrumental->codecName();
     return d->codec ? QString::fromUtf8(d->codec->codec->name) : QString();
 }
-int Decoder::sourceRate() const { return d->codec ? d->codec->sample_rate : 0; }
+int Decoder::sourceRate() const { if (m_instrumental) return m_instrumental->sourceRate(); return d->codec ? d->codec->sample_rate : 0; }
 int Decoder::sourceBits() const {
+    if (m_instrumental) return m_instrumental->sourceBits();
     if (!d->codec) return 0;
     if (d->codec->bits_per_raw_sample > 0) return d->codec->bits_per_raw_sample;
     return av_get_bytes_per_sample(d->codec->sample_fmt) * 8;

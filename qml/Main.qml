@@ -118,6 +118,8 @@ ApplicationWindow {
             Action { text: "Import &Files…"; shortcut: "Ctrl+O"; onTriggered: filePicker.open() }
             Action { text: "Import F&older…"; shortcut: "Ctrl+Shift+O"; onTriggered: folderPicker.open() }
             MenuSeparator {}
+            Action { text: "&Settings…"; shortcut: "Ctrl+,"; onTriggered: settingsWindow.showPage(0) }
+            MenuSeparator {}
             Action { text: "E&xit"; shortcut: StandardKey.Quit; onTriggered: Qt.quit() }
         }
         Menu {
@@ -131,7 +133,9 @@ ApplicationWindow {
             Action { text: "Cover Flow"; shortcut: "Ctrl+1"; checkable: true; checked: app.browseMode === 0; onTriggered: app.browseMode = 0 }
             Action { text: "Grid"; shortcut: "Ctrl+2"; checkable: true; checked: app.browseMode === 1; onTriggered: app.browseMode = 1 }
             MenuSeparator {}
+            Action { text: "Visualizer"; shortcut: "Ctrl+3"; onTriggered: visualizer.showVisualizer() }
             Action { text: "Lyrics"; shortcut: "Ctrl+4"; onTriggered: lyricsWindow.showLyrics() }
+            Action { text: "Karaoke"; shortcut: "Ctrl+5"; onTriggered: karaokeWindow.showKaraoke() }
             Action { text: "Show Queue"; shortcut: "Ctrl+U"; checkable: true; checked: app.showQueue; onTriggered: app.showQueue = !app.showQueue }
             Action { text: app.albumViewOpen ? "Close Album View" : "Open Album View"; shortcut: "Ctrl+Shift+A"; onTriggered: window.toggleAlbumView() }
             Menu {
@@ -146,6 +150,18 @@ ApplicationWindow {
                 Repeater {
                     model: ["Artist", "Title", "Recently Added", "Recently Played"]
                     MenuItem { required property int index; required property string modelData; text: modelData; checkable: true; checked: app.albums.sortOrder === index; onTriggered: app.albums.sortOrder = index }
+                }
+            }
+            Menu {
+                title: "Cover Flow Theme"
+                Repeater {
+                    model: window.coverFlowThemes
+                    MenuItem {
+                        required property var modelData
+                        text: modelData[1]; checkable: true
+                        checked: { app.mediaRevision; return String(app.setting("coverFlow.theme", "standard")) === modelData[0] }
+                        onTriggered: app.setSetting("coverFlow.theme", modelData[0])
+                    }
                 }
             }
             Menu {
@@ -235,7 +251,57 @@ ApplicationWindow {
                 Text { x: 8; anchors.verticalCenter: parent.verticalCenter; text: Glyphs.search; font.family: Glyphs.family; font.pixelSize: 12; color: Theme.secondary }
                 background: Rectangle { radius: 6; color: Theme.fieldBg; border.color: searchField.activeFocus ? Theme.accent : "transparent" }
             }
+            ToolButton {
+                id: mediaSelector
+                readonly property var labels: ({ cd: "CD", vinyl: "Vinyl", cassette: "Cassette", eightTrack: "8-Track", auto: "Auto" })
+                readonly property string current: { app.mediaRevision; return app.setting("analog.media", "cd") }
+                text: labels[current] || "CD"
+                font.pixelSize: 12
+                focusPolicy: Qt.NoFocus
+                onClicked: mediaMenu.popup()
+                ToolTip.visible: hovered; ToolTip.text: "Show albums as Compact Disc, Vinyl LP or Cassette"
+                Menu {
+                    id: mediaMenu
+                    Repeater {
+                        model: [["cd", "Compact Disc"], ["vinyl", "Vinyl LP"], ["cassette", "Cassette"], ["eightTrack", "8-Track Cartridge"], ["auto", "Auto (from Metadata)"]]
+                        MenuItem {
+                            required property var modelData
+                            text: modelData[1]; checkable: true
+                            checked: mediaSelector.current === modelData[0]
+                            onTriggered: app.setSetting("analog.media", modelData[0])
+                        }
+                    }
+                    MenuSeparator {}
+                    MenuItem {
+                        text: "Physical Audio FX"; checkable: true
+                        checked: { app.mediaRevision; const v = app.setting("analog.fx.enabled", true); return v === true || v === "true" }
+                        onTriggered: app.setSetting("analog.fx.enabled", checked)
+                    }
+                    MenuItem { text: "Analog Settings…"; onTriggered: settingsWindow.showPage(2) }
+                }
+            }
+            ToolButton {
+                id: themeButton
+                text: Glyphs.palette; font.family: Glyphs.family; focusPolicy: Qt.NoFocus
+                visible: app.browseMode === 0
+                onClicked: themeMenu.popup(themeButton, 0, themeButton.height)
+                ToolTip.visible: hovered; ToolTip.text: "Cover Flow theme. Press T in Cover Flow to try the next one."
+                Menu {
+                    id: themeMenu
+                    Repeater {
+                        model: window.coverFlowThemes
+                        MenuItem {
+                            required property var modelData
+                            text: modelData[1]; checkable: true
+                            checked: { app.mediaRevision; return String(app.setting("coverFlow.theme", "standard")) === modelData[0] }
+                            onTriggered: app.setSetting("coverFlow.theme", modelData[0])
+                        }
+                    }
+                }
+            }
+            ToolButton { text: Glyphs.visualizer; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: visualizer.showVisualizer(); ToolTip.visible: hovered; ToolTip.text: "Visualizer (Ctrl+3)" }
             ToolButton { text: Glyphs.lyrics; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: lyricsWindow.showLyrics(); ToolTip.visible: hovered; ToolTip.text: "Lyrics" }
+            ToolButton { text: Glyphs.microphone; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: karaokeWindow.showKaraoke(); ToolTip.visible: hovered; ToolTip.text: "Karaoke (Ctrl+5)" }
             ToolButton { text: Glyphs.queue; font.family: Glyphs.family; checkable: true; checked: app.showQueue; focusPolicy: Qt.NoFocus; onClicked: app.showQueue = !app.showQueue; ToolTip.visible: hovered; ToolTip.text: "Queue" }
             ToolButton {
                 text: Glyphs.more; font.family: Glyphs.family; focusPolicy: Qt.NoFocus
@@ -294,6 +360,7 @@ ApplicationWindow {
                     }
                     // Empty collection.
                     ColumnLayout {
+                        Layout.fillWidth: true; Layout.fillHeight: true
                         spacing: 14
                         Item { Layout.fillHeight: true }
                         Row {
@@ -314,19 +381,23 @@ ApplicationWindow {
                         Label {
                             Layout.alignment: Qt.AlignHCenter; Layout.maximumWidth: 460
                             horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-                            text: "Import audio files or folders to browse them by their covers. Cover Flow reads them where they are — nothing is copied or moved."
+                            text: app.keepOrganized
+                                  ? "Import audio files or folders to browse them by their covers. They’ll be " + (app.mediaImportMode === "copy" ? "copied" : "moved") + " into your media folder and organized by artist and album."
+                                  : "Import audio files or folders to browse them by their covers. Cover Flow reads them where they are — nothing is copied or moved."
                             color: Theme.secondary
                         }
                         RowLayout {
                             Layout.alignment: Qt.AlignHCenter
                             Button { text: "Import Folder…"; highlighted: true; onClicked: folderPicker.open() }
                             Button { text: "Import Files…"; onClicked: filePicker.open() }
+                            Button { text: "Add Demo Collection"; enabled: !app.importing; onClicked: app.addDemoCollection() }
                         }
                         Label { Layout.alignment: Qt.AlignHCenter; text: "You can also drag files or folders into this window."; color: Theme.secondary; font.pixelSize: 11 }
                         Item { Layout.fillHeight: true }
                     }
                     // No search results.
                     ColumnLayout {
+                        Layout.fillWidth: true; Layout.fillHeight: true
                         spacing: 10
                         Item { Layout.fillHeight: true }
                         Label { Layout.alignment: Qt.AlignHCenter; text: "No albums match “" + app.albums.search + "”"; font.pixelSize: 20; color: Theme.text }
@@ -431,7 +502,8 @@ ApplicationWindow {
         MenuSeparator {}
         MenuItem { text: "Show Tracks"; enabled: !albumMenu.many; onTriggered: detail.openAlbum(albumMenu.albumIds[0]) }
         MenuItem { text: "Edit Album Info…"; enabled: !albumMenu.many; onTriggered: editDialog.start(albumMenu.albumIds[0]) }
-        MenuItem { text: "Find Artwork Online…"; enabled: !albumMenu.many; onTriggered: artworkDialog.start(albumMenu.albumIds[0]) }
+        MenuItem { text: "Find Artwork Online…"; enabled: !albumMenu.many; onTriggered: artworkDialog.start(albumMenu.albumIds[0], "front") }
+        MenuItem { text: "Find Back Cover && Disc Art Online…"; enabled: !albumMenu.many; onTriggered: artworkDialog.start(albumMenu.albumIds[0], "back") }
         MenuSeparator {}
         MenuItem { text: albumMenu.many ? "Remove " + albumMenu.albumIds.length + " Albums…" : "Remove from Collection…"; onTriggered: confirmRemove.ask(albumMenu.albumIds) }
     }
@@ -439,7 +511,7 @@ ApplicationWindow {
     AlbumDetail {
         id: detail
         onEditRequested: (id) => editDialog.start(id)
-        onFindArtworkRequested: (id) => artworkDialog.start(id)
+        onFindArtworkRequested: (id, kind) => artworkDialog.start(id, kind)
         onRemoveRequested: (ids) => confirmRemove.ask(ids)
     }
     EditAlbumDialog { id: editDialog }
@@ -489,14 +561,16 @@ ApplicationWindow {
 
     FileDialog {
         id: filePicker
-        title: "Import Music"
+        title: !app.keepOrganized ? "Import Music"
+               : app.mediaImportMode === "copy" ? "Import Music (copies go into your media folder)" : "Import Music (files move into your media folder)"
         fileMode: FileDialog.OpenFiles
         nameFilters: ["Audio files (*.mp3 *.m4a *.m4b *.aac *.flac *.wav *.aif *.aiff *.ogg *.oga *.opus *.ape *.wv *.wma *.dsf *.dff *.mka *.webm *.mpc *.tta *.tak *.alac *.caf *.mp4)", "All files (*)"]
         onAccepted: app.importUrls(selectedFiles)
     }
     FolderDialog {
         id: folderPicker
-        title: "Import a Music Folder"
+        title: !app.keepOrganized ? "Import a Music Folder"
+               : app.mediaImportMode === "copy" ? "Import a Music Folder (copies go into your media folder)" : "Import a Music Folder (files move into your media folder)"
         onAccepted: app.importUrls([selectedFolder])
     }
 
@@ -507,6 +581,9 @@ ApplicationWindow {
         function showLyrics() { show(); raise(); requestActivate() }
         onFindLyrics: { window.raise(); window.requestActivate(); findLyrics.start() }
     }
+    VisualizerWindow { id: visualizer; visible: false }
+    KaraokeWindow { id: karaokeWindow; visible: false }
+    SettingsWindow { id: settingsWindow; visible: false }
     AlbumViewWindow {
         id: albumView
         visible: false
@@ -515,6 +592,9 @@ ApplicationWindow {
         onOpenLyrics: lyricsWindow.showLyrics()
     }
     function showAlbumView() { albumView.show(); albumView.raise() }
+    readonly property var coverFlowThemes: [["standard", "Standard"], ["responsive", "Responsive"], ["midnight", "Midnight"], ["paper", "Paper"],
+        ["ember", "Ember"], ["ocean", "Ocean"], ["forest", "Forest"], ["rose", "Rose"], ["sleek", "Sleek (collection)"],
+        ["minimal", "Minimal (collection)"], ["realistic", "Realistic (collection)"]]
     function toggleAlbumView() { if (albumView.visible) albumView.close(); else showAlbumView() }
     Component.onCompleted: {
         if (app.albumViewOpen) Qt.callLater(showAlbumView)
@@ -531,8 +611,23 @@ ApplicationWindow {
         if (state.indexOf("queue") >= 0) app.showQueue = true
         if (state.indexOf("select") >= 0) window.setSelection([app.albums.idAt(1), app.albums.idAt(2), app.albums.idAt(3)])
         if (state.indexOf("detail") >= 0) detail.openAlbum(first)
+        if (state.indexOf("colors") >= 0) detail.showAppearance()
         if (state.indexOf("lyrics") >= 0) lyricsWindow.showLyrics()
+        if (state.indexOf("karaoke") >= 0) karaokeWindow.showKaraoke()
+        if (state.indexOf("prepare") >= 0) karaoke.prepare()
+        const km = /kmode=(\w+)/.exec(state)
+        if (km) karaoke.mode = km[1]
         if (state.indexOf("albumview") >= 0) showAlbumView()
+        const v = /viz=(\d)/.exec(state)
+        if (v) { visualizer.showVisualizer(); visualizer.step(parseInt(v[1]) - visualizer.styleIndex()) }
         if (state.indexOf("light") >= 0) app.theme = 1
+        const th = /theme=(\w+)/.exec(state)
+        if (th) app.setSetting("coverFlow.theme", th[1])
+        const sp = /settings=(\d)/.exec(state)
+        if (sp) settingsWindow.showPage(parseInt(sp[1]))
+        if (state.indexOf("demo") >= 0) app.addDemoCollection()
+        if (state.indexOf("milkdrop") >= 0) app.openMilkDrop()
+        if (state.indexOf("findart") >= 0) artworkDialog.start(first, "back")
+        if (state.indexOf("flip") >= 0) coverFlow.toggleFlip(coverFlow.currentId)
     }
 }
