@@ -18,6 +18,7 @@ QtObject {
     readonly property string volumeMid: win ? "" : "🔉"
     readonly property string volumeHigh: win ? "" : "🔊"
     readonly property string lyrics: win ? "\uE8D6" : "♪"
+    readonly property string microphone: win ? "\uE720" : "🎤"
     readonly property string queue: win ? "" : "☰"
     readonly property string search: win ? "" : "⌕"
     readonly property string more: win ? "" : "…"

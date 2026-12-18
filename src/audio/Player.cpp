@@ -48,6 +48,10 @@ std::optional<int> Player::successor(int index, int count, RepeatMode mode, bool
 }
 
 QString Player::pathOf(const QUuid &id) const {
+    if (m_resolver) {
+        const QString resolved = m_resolver(id);
+        if (!resolved.isEmpty()) return resolved;
+    }
     const Track *t = m_library->track(id);
     return t ? t->path : QString();
 }
@@ -235,6 +239,12 @@ void Player::seek(double seconds) {
     if (m_loaded) m_engine->seek(seconds);
     else { m_pausedAt = seconds; emit positionChanged(); }
     scheduleSave();
+}
+
+void Player::reloadCurrent() {
+    if (!m_index) return;
+    if (!m_loaded) return;     // a paused, unopened track picks up the new path on play
+    load(*m_index, !m_engine->isPaused(), m_engine->position());
 }
 
 void Player::stop() {

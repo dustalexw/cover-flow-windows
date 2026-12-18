@@ -33,8 +33,40 @@ add_library(coverflow_core STATIC
     src/audio/Player.h src/audio/Player.cpp
     src/audio/VisualizerSignal.h src/audio/VisualizerSignal.cpp
     src/audio/AnalogFX.h src/audio/AnalogFX.cpp
+    src/core/Karaoke.h src/core/Karaoke.cpp src/core/KaraokeOnnx.cpp
 )
 target_include_directories(coverflow_core PUBLIC src)
+target_include_directories(coverflow_core PRIVATE third_party/pocketfft)
+qt_add_resources(coverflow_core "karaoke_catalog" PREFIX "/karaoke" BASE resources/karaoke
+    FILES resources/karaoke/mdx-model-data.json)
+
+# Karaoke runs UVR MDX models with ONNX Runtime. Point ONNXRUNTIME_ROOT at an unpacked
+# release (github.com/microsoft/onnxruntime/releases); without it karaoke is off.
+set(ONNXRUNTIME_ROOT "" CACHE PATH "Unpacked ONNX Runtime release for karaoke")
+set(CF_ONNX_DLLS "")
+if(ONNXRUNTIME_ROOT)
+    find_library(ONNXRUNTIME_LIBRARY NAMES onnxruntime PATHS "${ONNXRUNTIME_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
+    add_library(cf_onnxruntime UNKNOWN IMPORTED)
+    set_target_properties(cf_onnxruntime PROPERTIES
+        IMPORTED_LOCATION "${ONNXRUNTIME_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_ROOT}/include")
+    target_link_libraries(coverflow_core PUBLIC cf_onnxruntime)
+    target_compile_definitions(coverflow_core PRIVATE COVERFLOW_HAS_ONNX)
+    if(WIN32)
+        # Windows ships an older onnxruntime.dll in System32, which wins over PATH:
+        # put ours next to every program that uses it.
+        file(GLOB CF_ONNX_DLLS "${ONNXRUNTIME_ROOT}/lib/*.dll")
+    endif()
+    message(STATUS "Karaoke: ONNX Runtime from ${ONNXRUNTIME_ROOT}")
+else()
+    message(STATUS "Karaoke: off (set ONNXRUNTIME_ROOT)")
+endif()
+function(cf_copy_onnx_dlls target)
+    if(CF_ONNX_DLLS)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CF_ONNX_DLLS} $<TARGET_FILE_DIR:${target}>)
+    endif()
+endfunction()
 target_link_libraries(coverflow_core PUBLIC
     Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
     PkgConfig::TAGLIB PkgConfig::FFMPEG)
@@ -52,6 +84,7 @@ qt_add_executable(CoverFlow WIN32
     src/ui/ArtworkImageProvider.h src/ui/ArtworkImageProvider.cpp
     src/ui/VisualizerItem.h src/ui/VisualizerItem.cpp
     src/ui/MediaControls.h src/ui/MediaControls.cpp
+    src/ui/KaraokeController.h src/ui/KaraokeController.cpp
 )
 if(WIN32)
     target_sources(CoverFlow PRIVATE packaging/coverflow.rc)
@@ -92,6 +125,7 @@ qt_add_qml_module(CoverFlow
         qml/EditTrackDialog.qml
         qml/AlbumAppearanceDialog.qml
         qml/VisualizerWindow.qml
+        qml/KaraokeWindow.qml
         qml/SettingsWindow.qml
         qml/SeekBar.qml
         qml/TransportControls.qml
@@ -125,6 +159,7 @@ endif()
 
 set_target_properties(CoverFlow PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 target_link_libraries(CoverFlow PRIVATE coverflow_core Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+cf_copy_onnx_dlls(CoverFlow)
 
 include(GNUInstallDirs)
 install(TARGETS CoverFlow BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

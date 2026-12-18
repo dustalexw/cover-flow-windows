@@ -135,6 +135,7 @@ ApplicationWindow {
             MenuSeparator {}
             Action { text: "Visualizer"; shortcut: "Ctrl+3"; onTriggered: visualizer.showVisualizer() }
             Action { text: "Lyrics"; shortcut: "Ctrl+4"; onTriggered: lyricsWindow.showLyrics() }
+            Action { text: "Karaoke"; shortcut: "Ctrl+5"; onTriggered: karaokeWindow.showKaraoke() }
             Action { text: "Show Queue"; shortcut: "Ctrl+U"; checkable: true; checked: app.showQueue; onTriggered: app.showQueue = !app.showQueue }
             Action { text: app.albumViewOpen ? "Close Album View" : "Open Album View"; shortcut: "Ctrl+Shift+A"; onTriggered: window.toggleAlbumView() }
             Menu {
@@ -300,6 +301,7 @@ ApplicationWindow {
             }
             ToolButton { text: Glyphs.visualizer; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: visualizer.showVisualizer(); ToolTip.visible: hovered; ToolTip.text: "Visualizer (Ctrl+3)" }
             ToolButton { text: Glyphs.lyrics; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: lyricsWindow.showLyrics(); ToolTip.visible: hovered; ToolTip.text: "Lyrics" }
+            ToolButton { text: Glyphs.microphone; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: karaokeWindow.showKaraoke(); ToolTip.visible: hovered; ToolTip.text: "Karaoke (Ctrl+5)" }
             ToolButton { text: Glyphs.queue; font.family: Glyphs.family; checkable: true; checked: app.showQueue; focusPolicy: Qt.NoFocus; onClicked: app.showQueue = !app.showQueue; ToolTip.visible: hovered; ToolTip.text: "Queue" }
             ToolButton {
                 text: Glyphs.more; font.family: Glyphs.family; focusPolicy: Qt.NoFocus
@@ -580,6 +582,7 @@ ApplicationWindow {
         onFindLyrics: { window.raise(); window.requestActivate(); findLyrics.start() }
     }
     VisualizerWindow { id: visualizer; visible: false }
+    KaraokeWindow { id: karaokeWindow; visible: false }
     SettingsWindow { id: settingsWindow; visible: false }
     AlbumViewWindow {
         id: albumView
@@ -610,6 +613,10 @@ ApplicationWindow {
         if (state.indexOf("detail") >= 0) detail.openAlbum(first)
         if (state.indexOf("colors") >= 0) detail.showAppearance()
         if (state.indexOf("lyrics") >= 0) lyricsWindow.showLyrics()
+        if (state.indexOf("karaoke") >= 0) karaokeWindow.showKaraoke()
+        if (state.indexOf("prepare") >= 0) karaoke.prepare()
+        const km = /kmode=(\w+)/.exec(state)
+        if (km) karaoke.mode = km[1]
         if (state.indexOf("albumview") >= 0) showAlbumView()
         const v = /viz=(\d)/.exec(state)
         if (v) { visualizer.showVisualizer(); visualizer.step(parseInt(v[1]) - visualizer.styleIndex()) }

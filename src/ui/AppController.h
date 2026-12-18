@@ -159,6 +159,7 @@ public:
     Q_INVOKABLE void updateTrackInfo(const QString &trackId, const QString &title, const QString &artist, const QString &trackNumber,
                                      const QString &discNumber, const QString &year, const QString &genre, int saveToFiles = -1);
     Q_INVOKABLE void dismissBanner();
+    void announce(const QString &text) { showBanner(text, QString(), "success"); }
 
     // Playback
     Q_INVOKABLE void playAlbum(const QString &albumId, int startIndex = 0, bool shuffle = false);

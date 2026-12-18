@@ -1,6 +1,7 @@
 #include "audio/PlaybackEngine.h"
 #include "audio/Player.h"
 #include "core/LibraryStore.h"
+#include "ui/KaraokeController.h"
 #include "ui/AlbumModel.h"
 #include "ui/AppController.h"
 #include "ui/ArtworkImageProvider.h"
@@ -53,10 +54,14 @@ int main(int argc, char *argv[]) {
     VisualizerItem::setEngine(&engine);
     qmlRegisterType<VisualizerItem>("CoverFlow.Native", 1, 0, "Visualizer");
 
+    // Outlives the QML engine, which reads it until the windows are gone.
+    KaraokeController karaoke(&library, &player);
     QQmlApplicationEngine qml;
     qml.addImageProvider("artwork", images);
     qml.rootContext()->setContextProperty("app", &controller);
     qml.rootContext()->setContextProperty("player", &player);
+    qml.rootContext()->setContextProperty("karaoke", &karaoke);
+    QObject::connect(&karaoke, &KaraokeController::message, &controller, &AppController::announce);
     QObject::connect(&qml, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     qml.load(QUrl("qrc:/qt/qml/CoverFlow/Main.qml"));
 
