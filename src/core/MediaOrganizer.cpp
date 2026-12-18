@@ -91,16 +91,18 @@ static QString withoutSuffix(const QString &path) {
 }
 
 QString lyricsSidecar(const QString &audio) {
+    // Read the folder rather than test the path, so the name comes back as it is on disk
+    // (NTFS would also say "one.lrc" exists when the file is "ONE.LRC").
     const QFileInfo info(audio);
-    const QString exact = withoutSuffix(audio) + ".lrc";
-    const QString base = QFileInfo(exact).completeBaseName();
-    if (QFileInfo::exists(exact)) return exact;
-    const QString wanted = (base + ".lrc").toLower();
+    const QString wanted = QFileInfo(withoutSuffix(audio) + ".lrc").fileName();
     QStringList names = QDir(info.path()).entryList(QDir::Files);
     names.sort();
-    for (const QString &n : names)
-        if (n.toLower() == wanted) return info.path() + "/" + n;
-    return {};
+    QString match;
+    for (const QString &n : names) {
+        if (n == wanted) return info.path() + "/" + n;
+        if (match.isEmpty() && n.compare(wanted, Qt::CaseInsensitive) == 0) match = info.path() + "/" + n;
+    }
+    return match;
 }
 
 // True when the file ended up copied (including a move that fell back to a copy),
