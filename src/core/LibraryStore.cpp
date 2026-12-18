@@ -43,6 +43,13 @@ QString ImportReport::details() const {
         for (int i = 0; i < failed.size() && i < 2; ++i) shown << failed[i];
         parts << "Couldn’t read: " + shown.join("; ") + (failed.size() > 2 ? QString(" and %1 more").arg(failed.size() - 2) : QString());
     }
+    if (organized > 0)
+        parts << MediaOrganizer::pastTense(organizeMode) + " " + plural(organized, "file", "files") + " to your media folder";
+    if (!organizeFailures.isEmpty()) {
+        QStringList shown;
+        for (int i = 0; i < organizeFailures.size() && i < 2; ++i) shown << organizeFailures[i];
+        parts << "Left in place: " + shown.join("; ") + (organizeFailures.size() > 2 ? " …" : "");
+    }
     return parts.join(". ");
 }
 
@@ -432,6 +439,7 @@ ImportReport LibraryStore::importNow(const QStringList &paths, const std::functi
         m_trackIndex[t.id] = m_tracks.size() - 1;
         m_knownPaths.insert(path);
         m_knownFingerprints.insert(t.fingerprint);
+        report.addedTracks.append(t.id);
         ++report.added;
     }
     for (Album &a : m_albums) if (touched.contains(a.id)) finalizeAlbum(a);
@@ -486,15 +494,122 @@ bool LibraryStore::importPaths(const QStringList &paths) {
         }
         m_prescanned = std::move(cache);
         m_prescannedExtras = std::move(extras);
-        const ImportReport report = importNow(roots);
+        ImportReport report = importNow(roots);
         m_prescanned.clear();
         m_prescannedExtras.clear();
-        m_importing = false;
         saveNow();
         emit changed();
+        // Organize after the albums are settled, so folders use the final album artist
+        // (for example "Various Artists") rather than each track's own.
+        if (m_media.keepOrganized && !report.addedTracks.isEmpty()) {
+            const QSet<QUuid> ids(report.addedTracks.begin(), report.addedTracks.end());
+            const MediaOrganizer::Mode mode = m_media.mode;
+            organize(ids, [this, report, mode](const MediaOrganizer::Outcome &outcome) mutable {
+                report.organized = outcome.moved.size();
+                report.organizeMode = outcome.copiedInstead > 0 && outcome.copiedInstead == outcome.moved.size() ? MediaOrganizer::Mode::Copy : mode;
+                report.organizeFailures = outcome.failures;
+                m_importing = false;
+                emit importFinished(report.headline(), report.details());
+            });
+            return;
+        }
+        m_importing = false;
         emit importFinished(report.headline(), report.details());
     });
     watcher->setFuture(future);
+    return true;
+}
+
+// ---------- keep media organized ----------
+
+QVector<MediaOrganizer::Item> LibraryStore::organizeItems(const QSet<QUuid> &trackIDs) const {
+    QVector<MediaOrganizer::Item> items;
+    for (const Album &album : m_albums) {
+        const auto list = tracksOf(album);
+        QSet<int> discs;
+        for (const Track *t : list) discs.insert(t->discNumber.value_or(1));
+        for (const Track *t : list) {
+            if (!trackIDs.contains(t->id) || t->isDemo) continue;
+            items.append({t->id, t->path, album.artist, album.title, t->title, t->discNumber, t->trackNumber, discs.size() > 1});
+        }
+    }
+    return items;
+}
+
+QSet<QUuid> LibraryStore::tracksOutsideMediaFolder() const {
+    QSet<QUuid> out;
+    const QString folder = m_media.folder.isEmpty() ? MediaOrganizer::defaultFolder() : m_media.folder;
+    for (const Track &t : m_tracks)
+        if (!t.isDemo && QFileInfo::exists(t.path) && !MediaOrganizer::isInside(t.path, folder)) out.insert(t.id);
+    return out;
+}
+
+void LibraryStore::applyOrganized(const MediaOrganizer::Outcome &outcome) {
+    for (auto it = outcome.moved.begin(); it != outcome.moved.end(); ++it) {
+        auto idx = m_trackIndex.find(it.key());
+        if (idx == m_trackIndex.end()) continue;
+        Track &t = m_tracks[*idx];
+        m_knownPaths.remove(QDir::cleanPath(t.path));
+        t.path = it.value();
+        m_knownPaths.insert(QDir::cleanPath(t.path));
+    }
+    if (!outcome.moved.isEmpty()) { saveNow(); emit changed(); }
+}
+
+bool LibraryStore::organize(const QSet<QUuid> &trackIDs, std::function<void(const MediaOrganizer::Outcome &)> done) {
+    const QVector<MediaOrganizer::Item> items = organizeItems(trackIDs);
+    if (items.isEmpty()) { done({}); return false; }
+    const QString folder = m_media.folder.isEmpty() ? MediaOrganizer::defaultFolder() : m_media.folder;
+    const MediaOrganizer::Mode mode = m_media.mode;
+    const QString verb = mode == MediaOrganizer::Mode::Copy ? "Copying" : "Moving";
+    auto *watcher = new QFutureWatcher<MediaOrganizer::Outcome>(this);
+    connect(watcher, &QFutureWatcher<MediaOrganizer::Outcome>::finished, this, [this, watcher, done] {
+        watcher->deleteLater();
+        const MediaOrganizer::Outcome outcome = watcher->result();
+        applyOrganized(outcome);
+        done(outcome);
+    });
+    watcher->setFuture(QtConcurrent::run([this, items, folder, mode, verb] {
+        return MediaOrganizer::perform(items, folder, mode, [this, verb](int i, int n, const QString &name) {
+            if (i >= n) return;
+            QMetaObject::invokeMethod(this, [this, i, n, verb, name] {
+                emit importProgress(i, n, verb + " " + name);
+            }, Qt::QueuedConnection);
+        });
+    }));
+    return true;
+}
+
+bool LibraryStore::organizeExisting() {
+    if (m_importing.exchange(true)) {
+        emit importFinished("An import is already running. Try again when it finishes.", QString());
+        return false;
+    }
+    const QSet<QUuid> ids = tracksOutsideMediaFolder();
+    if (ids.isEmpty()) {
+        m_importing = false;
+        emit importFinished("Everything in your collection is already in your media folder.", QString());
+        return false;
+    }
+    const MediaOrganizer::Mode mode = m_media.mode;
+    emit importProgress(0, 0, "Preparing…");
+    organize(ids, [this, mode](const MediaOrganizer::Outcome &outcome) {
+        m_importing = false;
+        const int count = outcome.moved.size();
+        const MediaOrganizer::Mode used = outcome.copiedInstead > 0 && outcome.copiedInstead == count ? MediaOrganizer::Mode::Copy : mode;
+        QString headline = MediaOrganizer::pastTense(used) + " " + plural(count, "file", "files") + " to your media folder.";
+        QStringList details;
+        if (outcome.copiedInstead > 0 && outcome.copiedInstead < count)
+            details << QString("%1 couldn’t be moved, so they were copied").arg(outcome.copiedInstead);
+        if (!outcome.failures.isEmpty()) {
+            QStringList shown;
+            for (int i = 0; i < outcome.failures.size() && i < 2; ++i) shown << outcome.failures[i];
+            details << QString("%1 couldn’t be organized and stay where they were: ").arg(outcome.failures.size())
+                           + shown.join("; ") + (outcome.failures.size() > 2 ? " …" : "");
+        }
+        if (count == 0 && !outcome.failures.isEmpty()) headline = "Nothing could be organized.";
+        emit importFinished(headline, details.join(". "));
+    });
     return true;
 }
 
@@ -528,6 +643,36 @@ void LibraryStore::removeAlbums(const QVector<QUuid> &albumIDs) {
     QVector<QUuid> trackIDs;
     for (const QUuid &id : albumIDs) if (const Album *a = album(id)) trackIDs += a->trackIDs;
     removeTracks(trackIDs);
+}
+
+bool LibraryStore::hasDemoContent() const {
+    return std::any_of(m_albums.begin(), m_albums.end(), [](const Album &a) { return a.isDemo; });
+}
+
+void LibraryStore::removeDemoContent() {
+    QVector<QUuid> ids;
+    for (const Album &a : m_albums) if (a.isDemo) ids.append(a.id);
+    if (!ids.isEmpty()) removeAlbums(ids);
+}
+
+void LibraryStore::addGenerated(const QVector<Album> &albums, const QVector<Track> &tracks) {
+    // Earlier demo albums go, but their audio stays: the new files have just replaced it.
+    QVector<QUuid> old;
+    for (const Album &a : m_albums) if (a.isDemo) old.append(a.id);
+    if (!old.isEmpty()) {
+        const QSet<QUuid> drop(old.begin(), old.end());
+        QSet<QUuid> dropTracks;
+        for (const Album &a : m_albums) if (drop.contains(a.id)) for (const QUuid &t : a.trackIDs) dropTracks.insert(t);
+        for (const Album &a : m_albums) if (drop.contains(a.id) && a.artworkFile) ArtworkStore::remove(*a.artworkFile);
+        m_albums.erase(std::remove_if(m_albums.begin(), m_albums.end(), [&](const Album &a) { return drop.contains(a.id); }), m_albums.end());
+        m_tracks.erase(std::remove_if(m_tracks.begin(), m_tracks.end(), [&](const Track &t) { return dropTracks.contains(t.id); }), m_tracks.end());
+        emit tracksRemoved(QVector<QUuid>(dropTracks.begin(), dropTracks.end()));
+    }
+    m_tracks += tracks;
+    m_albums += albums;
+    rebuildIndexes();
+    saveNow();
+    emit changed();
 }
 
 void LibraryStore::removeAll() {

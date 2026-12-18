@@ -2,6 +2,7 @@
 #include "Model.h"
 #include "LibraryScanner.h"
 #include "ExtraArtwork.h"
+#include "MediaOrganizer.h"
 #include <QObject>
 #include <QHash>
 #include <QStringList>
@@ -12,6 +13,11 @@
 struct ImportReport {
     int added = 0, albums = 0, duplicates = 0, found = 0;
     QStringList unsupported, failed;
+    QVector<QUuid> addedTracks;
+    // Keep media organized: files brought into the media folder, and any that couldn't be.
+    int organized = 0;
+    MediaOrganizer::Mode organizeMode = MediaOrganizer::Mode::Copy;
+    QStringList organizeFailures;
     QString headline() const;
     QString details() const;
 };
@@ -55,6 +61,25 @@ public:
     bool addExtraImage(const QUuid &albumID, const QString &kind, std::optional<int> disc, const QByteArray &data, QString *error = nullptr);
     void removeExtraImages(const QUuid &albumID);
     const Album *albumOfTrack(const QUuid &trackID) const;
+    // Keep media organized. Off by default: files are played where they are.
+    struct MediaOptions { bool keepOrganized = false; MediaOrganizer::Mode mode = MediaOrganizer::Mode::Copy; QString folder; };
+    void setMediaOptions(const MediaOptions &options) { m_media = options; }
+    const MediaOptions &mediaOptions() const { return m_media; }
+    QVector<MediaOrganizer::Item> organizeItems(const QSet<QUuid> &trackIDs) const;
+    // Tracks whose files Organize Existing Music would bring in.
+    QSet<QUuid> tracksOutsideMediaFolder() const;
+    // Brings the tracks' files into the media folder on a worker thread and points the
+    // tracks at their new paths; done gets the outcome on this thread.
+    bool organize(const QSet<QUuid> &trackIDs, std::function<void(const MediaOrganizer::Outcome &)> done);
+    // Settings › Organize Existing Music. Emits importFinished with the result.
+    bool organizeExisting();
+    void applyOrganized(const MediaOrganizer::Outcome &outcome);
+
+    // Demo collection: replaces any earlier demo albums with freshly generated ones.
+    bool hasDemoContent() const;
+    void addGenerated(const QVector<Album> &albums, const QVector<Track> &tracks);
+    void removeDemoContent();
+
     void updateAppearance(const QUuid &albumID, const std::optional<AlbumAppearance> &appearance);
 
     // JSON round trip in the macOS schema (exposed for tests).
@@ -80,6 +105,7 @@ private:
     QSet<QString> m_knownPaths, m_knownFingerprints;
     QTimer m_saveTimer;
     std::atomic<bool> m_importing{false};
+    MediaOptions m_media;
     QHash<QString, LibraryScanner::Result> m_prescanned;   // filled by the async import
     QHash<QString, QVector<ExtraArtwork::Found>> m_prescannedExtras;   // "folder|disc" → images
 };

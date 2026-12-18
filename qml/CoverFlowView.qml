@@ -19,6 +19,10 @@ FocusScope {
     readonly property int index: count === 0 ? 0 : Math.max(0, Math.min(count - 1, Math.round(position)))
     readonly property string currentId: { revision; return albums.idAt(index) }
     property int revision: 0                // bumps when album data changes
+    // Turning covers over (CoverFlip.swift): F, Alt-click the centred cover, or Flip.
+    property string flippedId: ""
+    readonly property string turnStyle: { app.mediaRevision; return app.setting("coverFlip.style", "flip") }
+    function toggleFlip(albumId) { flippedId = flippedId === albumId ? "" : albumId }
 
     // ----- layout (CoverFlowLayout) -----
     readonly property bool compactCaption: width >= 900
@@ -34,7 +38,10 @@ FocusScope {
         function onDataChanged() { root.revision++ }
     }
     Component.onCompleted: jumpToBrowsed()
-    onIndexChanged: if (count > 0) app.browsedAlbumId = albums.idAt(index)
+    onIndexChanged: {
+        if (count > 0) app.browsedAlbumId = albums.idAt(index)
+        if (flippedId && albums.idAt(index) !== flippedId) flippedId = ""
+    }
 
     function jumpToBrowsed() {
         const i = albums.indexOf(app.browsedAlbumId)
@@ -96,6 +103,7 @@ FocusScope {
         case Qt.Key_PageUp: step(-5); event.accepted = true; break
         case Qt.Key_PageDown: step(5); event.accepted = true; break
         case Qt.Key_Return: case Qt.Key_Enter: if (count) root.openTracks(currentId); event.accepted = true; break
+        case Qt.Key_F: if (count && !(event.modifiers & Qt.ControlModifier)) { root.toggleFlip(currentId); event.accepted = true } break
         }
     }
 
@@ -133,6 +141,21 @@ FocusScope {
                 readonly property real emphasis: Math.max(0, 1 - a)
                 readonly property bool selected: !!root.selectedIds[album.albumId]
                 readonly property bool playing: album.albumId === player.currentAlbumId
+                readonly property bool centred: albumIndex === root.index && a < 0.5
+                readonly property string media: { app.mediaRevision; root.revision; return app.mediaFor(album.albumId) }
+                readonly property bool flipped: root.flippedId === album.albumId
+                // The record or cassette leaves its sleeve while its album plays in the
+                // centre (or with F); CD art slides out when the cover is turned over.
+                readonly property bool out: centred && ((playing && player.hasTrack && media !== "cd") || flipped)
+                readonly property string rev: album.mediaRev || "0"
+                readonly property real pw: art.paintedWidth > 0 ? art.paintedWidth : size
+                readonly property real ph: art.paintedHeight > 0 ? art.paintedHeight : size
+                readonly property real turned: media === "cd" ? flipAngle : 0
+                property real flipAngle: flipped && media === "cd" ? 180 : 0
+                Behavior on flipAngle { NumberAnimation { duration: Theme.reduceMotion ? 0 : 520; easing.type: Easing.InOutCubic } }
+                property real slide: out ? 1 : 0
+                Behavior on slide { NumberAnimation { duration: Theme.reduceMotion ? 0 : 650; easing.type: Easing.OutCubic } }
+                readonly property bool spinning: playing && player.playing && centred
 
                 width: size
                 height: size * 1.14 + 3
@@ -181,6 +204,109 @@ FocusScope {
                     radius: 6; color: "transparent"
                     border.color: Theme.accent; border.width: 3
                 }
+                // ----- CD discs (behind the cover, slide out when it is turned over) -----
+                Repeater {
+                    model: cover.media === "cd" && root.turnStyle !== "back" && cover.centred && (cover.flipped || cover.slide > 0)
+                           ? Math.max(1, Math.min(3, cover.album.discCount || 1)) : 0
+                    Image {
+                        required property int index
+                        readonly property real d: cover.ph * 0.94
+                        width: d; height: d
+                        x: art.paintedX + (cover.pw - d) / 2 + cover.slide * cover.pw * (0.52 + index * 0.16)
+                        y: art.paintedY + (cover.ph - d) / 2 + index * cover.ph * 0.02
+                        z: -1 - index
+                        source: "image://artwork/disc/" + cover.album.albumId + "/" + (index + 1) + "/" + cover.rev
+                        sourceSize: Qt.size(720, 720)
+                        asynchronous: true
+                        smooth: true
+                        RotationAnimator on rotation {
+                            from: 0; to: 360; duration: 2400; loops: Animation.Infinite
+                            running: root.turnStyle === "spin" && cover.slide > 0.9 && !Theme.reduceMotion
+                        }
+                    }
+                }
+                // ----- vinyl: the record peeks out of its jacket and slides out to play -----
+                Item {
+                    id: record
+                    visible: cover.media === "vinyl"
+                    z: -1
+                    readonly property real d: cover.ph * 0.97
+                    width: d; height: d
+                    x: art.paintedX + (cover.pw - d) / 2 + cover.pw * (0.13 + 0.45 * cover.slide)
+                    y: art.paintedY + (cover.ph - d) / 2
+                    Image {
+                        id: recordImage
+                        anchors.fill: parent
+                        source: record.visible ? "image://artwork/vinyl/" + cover.album.albumId + "/" + cover.rev + "/"
+                                                 + (app.mediaRevision, app.setting("analog.vinyl.color", "black")) : ""
+                        sourceSize: Qt.size(cover.size > 360 ? 1100 : 720, cover.size > 360 ? 1100 : 720)
+                        asynchronous: true
+                        smooth: true
+                        RotationAnimator on rotation {
+                            id: spin
+                            from: 0; to: 360; loops: Animation.Infinite
+                            duration: (app.mediaRevision, app.setting("analog.vinyl.speed", "33")) === "45" ? 1333 : 1800
+                            running: cover.spinning && cover.slide > 0.9 && !Theme.reduceMotion
+                            onRunningChanged: if (!running) recordImage.rotation = recordImage.rotation % 360
+                        }
+                    }
+                    Image {   // highlight stays still while the record turns
+                        anchors.fill: parent
+                        source: record.visible ? "image://artwork/sheen/0" : ""
+                        sourceSize: Qt.size(720, 720)
+                        asynchronous: true
+                        opacity: 0.9
+                    }
+                    // A thin paper inner sleeve between the record and the jacket.
+                    Rectangle {
+                        visible: cover.slide > 0.01
+                                 && (app.mediaRevision, app.setting("analog.vinyl.innerSleeve", true)) !== false
+                                 && app.setting("analog.vinyl.innerSleeve", true) !== "false"
+                        x: -record.x + art.paintedX + cover.pw * (0.03 + 0.06 * (1 - cover.slide))
+                        y: (record.height - cover.ph * 0.98) / 2
+                        width: cover.pw * 0.98; height: cover.ph * 0.98
+                        z: -1
+                        color: "#efe9dc"
+                        radius: 2
+                        opacity: 1 - cover.slide * 0.6
+                    }
+                }
+                // ----- cassette: slides out of its case with turning reels -----
+                Item {
+                    id: tape
+                    visible: cover.media === "cassette" && cover.slide > 0.01
+                    z: -1
+                    width: cover.pw * 0.98; height: width * 0.63
+                    x: art.paintedX + (cover.pw - width) / 2 + cover.slide * cover.pw * 0.62
+                    y: art.paintedY + cover.ph - height - cover.ph * 0.04
+                    readonly property real progress: { player.position; return cover.playing ? app.albumProgress() : 0 }
+                    Repeater {
+                        model: 2
+                        Image {
+                            required property int index
+                            readonly property real d: tape.height * 0.42
+                            width: d; height: d
+                            x: tape.width * (index === 0 ? 0.34 : 0.66) - d / 2
+                            y: tape.height * 0.5 - d / 2
+                            source: tape.visible ? "image://artwork/reel/" + Math.round((index === 0 ? 1 - tape.progress : tape.progress) * 20) * 5 : ""
+                            sourceSize: Qt.size(240, 240)
+                            asynchronous: true
+                            RotationAnimator on rotation {
+                                from: 0; to: 360; loops: Animation.Infinite
+                                duration: 2600 + index * 300
+                                running: cover.spinning && cover.slide > 0.9 && !Theme.reduceMotion
+                            }
+                        }
+                    }
+                    Image {
+                        anchors.fill: parent
+                        source: tape.visible ? "image://artwork/cassette/" + cover.album.albumId + "/" + cover.rev + "/"
+                                               + (app.mediaRevision, app.setting("analog.cassette.shell", "smoked")) : ""
+                        sourceSize: Qt.size(720, 460)
+                        asynchronous: true
+                        smooth: true
+                    }
+                }
                 Image {
                     id: art
                     width: cover.size; height: cover.size
@@ -191,12 +317,48 @@ FocusScope {
                     smooth: true
                     readonly property real paintedX: (width - paintedWidth) / 2
                     readonly property real paintedY: (height - paintedHeight) / 2
+                    transform: Rotation { origin.x: cover.size / 2; origin.y: cover.size / 2; axis { x: 0; y: 1; z: 0 } angle: cover.flipAngle }
+                    visible: cover.flipAngle < 90
                     opacity: status === Image.Ready ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 200 } }
                     Rectangle {
                         x: art.paintedX; y: art.paintedY; width: art.paintedWidth; height: art.paintedHeight
                         color: "black"
                         opacity: (Theme.dark ? 0.40 : 0.22) * cover.shade
+                    }
+                }
+                // The back of the sleeve (scanned back, or a printed track list).
+                Image {
+                    visible: cover.flipAngle >= 90
+                    x: art.paintedX; y: art.paintedY
+                    width: cover.pw; height: cover.ph
+                    source: cover.flipAngle > 1 ? "image://artwork/back/" + cover.album.albumId + "/" + cover.rev : ""
+                    sourceSize: Qt.size(720, 720)
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    transform: [
+                        Scale { origin.x: cover.pw / 2; xScale: -1 },
+                        Rotation { origin.x: cover.pw / 2; origin.y: cover.ph / 2; axis { x: 0; y: 1; z: 0 } angle: cover.flipAngle }
+                    ]
+                }
+                // Cassettes sit in a clear case.
+                Rectangle {
+                    visible: cover.media === "cassette" && (app.mediaRevision, app.setting("analog.cassette.cased", true)) !== false
+                             && app.setting("analog.cassette.cased", true) !== "false"
+                    x: art.paintedX - 3; y: art.paintedY - 3
+                    width: cover.pw + 6; height: cover.ph + 6
+                    radius: 3
+                    color: Qt.rgba(1, 1, 1, 0.05)
+                    border.color: Qt.rgba(1, 1, 1, 0.35); border.width: 1.5
+                    Rectangle { x: 6; width: 2; height: parent.height; color: Qt.rgba(1, 1, 1, 0.22) }
+                    Rectangle {
+                        anchors.fill: parent; radius: 3
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.0) }
+                            GradientStop { position: 0.55; color: Qt.rgba(1, 1, 1, 0.10) }
+                            GradientStop { position: 0.62; color: Qt.rgba(1, 1, 1, 0.0) }
+                        }
                     }
                 }
                 Rectangle {   // now playing badge
@@ -293,6 +455,7 @@ FocusScope {
                 }
                 if (!best) return
                 const id = best.album.albumId
+                if ((mouse.modifiers & Qt.AltModifier) && best.albumIndex === root.index) { root.toggleFlip(id); return }
                 if (!(mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))) root.snapTo(best.albumIndex)
                 root.albumActivated(id, mouse.modifiers)
             }
@@ -355,11 +518,14 @@ FocusScope {
                 RowLayout {
                     Layout.alignment: root.compactCaption ? Qt.AlignLeft : Qt.AlignHCenter
                     Layout.maximumWidth: caption.width
+                    Layout.fillWidth: false
                     spacing: 8
                     Rectangle {
                         visible: !!caption.album.isDemo
                         radius: 4; color: Theme.hover
                         implicitWidth: demo.implicitWidth + 10; implicitHeight: demo.implicitHeight + 4
+                        Layout.preferredWidth: implicitWidth; Layout.preferredHeight: implicitHeight
+                        Layout.alignment: Qt.AlignVCenter
                         Label { id: demo; anchors.centerIn: parent; text: "DEMO"; font.pixelSize: 10; font.bold: true; color: Theme.secondary }
                     }
                     Label {
@@ -370,6 +536,7 @@ FocusScope {
                         color: Theme.text
                         elide: Text.ElideRight
                         Layout.maximumWidth: caption.width - 60
+                        Layout.preferredWidth: implicitWidth
                     }
                 }
                 Label {
@@ -397,6 +564,45 @@ FocusScope {
                     onClicked: app.toggleAlbum(caption.album.albumId)
                     background: Rectangle { implicitWidth: 92; implicitHeight: 30; radius: 15; color: parent.down ? Qt.darker(Theme.accent, 1.2) : Theme.accent }
                     contentItem: Label { text: parent.text; color: Theme.base; font.pixelSize: 13; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                }
+                Button {
+                    id: mediaButton
+                    readonly property string media: { app.mediaRevision; root.revision; return app.mediaFor(caption.album.albumId) }
+                    readonly property bool flippedHere: root.flippedId === caption.album.albumId
+                    text: media === "vinyl" ? "Record" : media === "cassette" ? "Cassette" : (flippedHere ? "Front" : "Flip")
+                    onClicked: root.toggleFlip(caption.album.albumId)
+                    ToolTip.visible: hovered
+                    ToolTip.text: media === "cd" ? "Turn the cover over (F). Right-click for options." : "Take it out of its sleeve (F). Right-click for options."
+                    background: Rectangle { implicitWidth: 80; implicitHeight: 30; radius: 15; color: parent.hovered || parent.flippedHere ? Theme.hover : "transparent"; border.color: Theme.hairline }
+                    contentItem: Label { text: parent.text; color: Theme.text; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    TapHandler { acceptedButtons: Qt.RightButton; onTapped: mediaMenu.popup() }
+                    Menu {
+                        id: mediaMenu
+                        Menu {
+                            title: "Show This Album As"
+                            Repeater {
+                                model: [["", "Follow the Toolbar"], ["cd", "Compact Disc"], ["vinyl", "Vinyl LP"], ["cassette", "Cassette"], ["auto", "Auto (from Metadata)"]]
+                                MenuItem {
+                                    required property var modelData
+                                    text: modelData[1]; checkable: true
+                                    checked: { app.mediaRevision; return app.albumMediaOverride(caption.album.albumId) === modelData[0] }
+                                    onTriggered: app.setAlbumMedia(caption.album.albumId, modelData[0])
+                                }
+                            }
+                        }
+                        Menu {
+                            title: "Turning Covers Over"
+                            Repeater {
+                                model: [["flip", "Flip, with Discs Sliding Out"], ["spin", "Flip, with a Spinning Disc"], ["back", "Flip to the Back Cover Only"]]
+                                MenuItem {
+                                    required property var modelData
+                                    text: modelData[1]; checkable: true
+                                    checked: root.turnStyle === modelData[0]
+                                    onTriggered: app.setSetting("coverFlip.style", modelData[0])
+                                }
+                            }
+                        }
+                    }
                 }
                 Button {
                     text: "Tracks"

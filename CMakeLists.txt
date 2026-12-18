@@ -25,6 +25,8 @@ add_library(coverflow_core STATIC
     src/core/ExtraArtwork.h src/core/ExtraArtwork.cpp
     src/core/MediaArt.h src/core/MediaArt.cpp
     src/core/LastFm.h src/core/LastFm.cpp
+    src/core/MediaOrganizer.h src/core/MediaOrganizer.cpp
+    src/core/DemoLibrary.h src/core/DemoLibrary.cpp
     src/audio/Decoder.h src/audio/Decoder.cpp
     src/audio/PlaybackEngine.h src/audio/PlaybackEngine.cpp
     src/audio/Player.h src/audio/Player.cpp
@@ -83,6 +85,7 @@ qt_add_qml_module(CoverFlow
         qml/EditAlbumDialog.qml
         qml/EditTrackDialog.qml
         qml/VisualizerWindow.qml
+        qml/SettingsWindow.qml
         qml/SeekBar.qml
         qml/TransportControls.qml
         qml/NowPlayingBars.qml

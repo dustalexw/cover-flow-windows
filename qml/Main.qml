@@ -118,6 +118,8 @@ ApplicationWindow {
             Action { text: "Import &Files…"; shortcut: "Ctrl+O"; onTriggered: filePicker.open() }
             Action { text: "Import F&older…"; shortcut: "Ctrl+Shift+O"; onTriggered: folderPicker.open() }
             MenuSeparator {}
+            Action { text: "&Settings…"; shortcut: "Ctrl+,"; onTriggered: settingsWindow.showPage(0) }
+            MenuSeparator {}
             Action { text: "E&xit"; shortcut: StandardKey.Quit; onTriggered: Qt.quit() }
         }
         Menu {
@@ -236,6 +238,35 @@ ApplicationWindow {
                 Text { x: 8; anchors.verticalCenter: parent.verticalCenter; text: Glyphs.search; font.family: Glyphs.family; font.pixelSize: 12; color: Theme.secondary }
                 background: Rectangle { radius: 6; color: Theme.fieldBg; border.color: searchField.activeFocus ? Theme.accent : "transparent" }
             }
+            ToolButton {
+                id: mediaSelector
+                readonly property var labels: ({ cd: "CD", vinyl: "Vinyl", cassette: "Cassette", auto: "Auto" })
+                readonly property string current: { app.mediaRevision; return app.setting("analog.media", "cd") }
+                text: labels[current] || "CD"
+                font.pixelSize: 12
+                focusPolicy: Qt.NoFocus
+                onClicked: mediaMenu.popup()
+                ToolTip.visible: hovered; ToolTip.text: "Show albums as Compact Disc, Vinyl LP or Cassette"
+                Menu {
+                    id: mediaMenu
+                    Repeater {
+                        model: [["cd", "Compact Disc"], ["vinyl", "Vinyl LP"], ["cassette", "Cassette"], ["auto", "Auto (from Metadata)"]]
+                        MenuItem {
+                            required property var modelData
+                            text: modelData[1]; checkable: true
+                            checked: mediaSelector.current === modelData[0]
+                            onTriggered: app.setSetting("analog.media", modelData[0])
+                        }
+                    }
+                    MenuSeparator {}
+                    MenuItem {
+                        text: "Physical Audio FX"; checkable: true
+                        checked: { app.mediaRevision; const v = app.setting("analog.fx.enabled", true); return v === true || v === "true" }
+                        onTriggered: app.setSetting("analog.fx.enabled", checked)
+                    }
+                    MenuItem { text: "Analog Settings…"; onTriggered: settingsWindow.showPage(2) }
+                }
+            }
             ToolButton { text: Glyphs.visualizer; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: visualizer.showVisualizer(); ToolTip.visible: hovered; ToolTip.text: "Visualizer (Ctrl+3)" }
             ToolButton { text: Glyphs.lyrics; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: lyricsWindow.showLyrics(); ToolTip.visible: hovered; ToolTip.text: "Lyrics" }
             ToolButton { text: Glyphs.queue; font.family: Glyphs.family; checkable: true; checked: app.showQueue; focusPolicy: Qt.NoFocus; onClicked: app.showQueue = !app.showQueue; ToolTip.visible: hovered; ToolTip.text: "Queue" }
@@ -296,6 +327,7 @@ ApplicationWindow {
                     }
                     // Empty collection.
                     ColumnLayout {
+                        Layout.fillWidth: true; Layout.fillHeight: true
                         spacing: 14
                         Item { Layout.fillHeight: true }
                         Row {
@@ -316,19 +348,23 @@ ApplicationWindow {
                         Label {
                             Layout.alignment: Qt.AlignHCenter; Layout.maximumWidth: 460
                             horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-                            text: "Import audio files or folders to browse them by their covers. Cover Flow reads them where they are — nothing is copied or moved."
+                            text: app.keepOrganized
+                                  ? "Import audio files or folders to browse them by their covers. They’ll be " + (app.mediaImportMode === "copy" ? "copied" : "moved") + " into your media folder and organized by artist and album."
+                                  : "Import audio files or folders to browse them by their covers. Cover Flow reads them where they are — nothing is copied or moved."
                             color: Theme.secondary
                         }
                         RowLayout {
                             Layout.alignment: Qt.AlignHCenter
                             Button { text: "Import Folder…"; highlighted: true; onClicked: folderPicker.open() }
                             Button { text: "Import Files…"; onClicked: filePicker.open() }
+                            Button { text: "Add Demo Collection"; enabled: !app.importing; onClicked: app.addDemoCollection() }
                         }
                         Label { Layout.alignment: Qt.AlignHCenter; text: "You can also drag files or folders into this window."; color: Theme.secondary; font.pixelSize: 11 }
                         Item { Layout.fillHeight: true }
                     }
                     // No search results.
                     ColumnLayout {
+                        Layout.fillWidth: true; Layout.fillHeight: true
                         spacing: 10
                         Item { Layout.fillHeight: true }
                         Label { Layout.alignment: Qt.AlignHCenter; text: "No albums match “" + app.albums.search + "”"; font.pixelSize: 20; color: Theme.text }
@@ -491,14 +527,16 @@ ApplicationWindow {
 
     FileDialog {
         id: filePicker
-        title: "Import Music"
+        title: !app.keepOrganized ? "Import Music"
+               : app.mediaImportMode === "copy" ? "Import Music (copies go into your media folder)" : "Import Music (files move into your media folder)"
         fileMode: FileDialog.OpenFiles
         nameFilters: ["Audio files (*.mp3 *.m4a *.m4b *.aac *.flac *.wav *.aif *.aiff *.ogg *.oga *.opus *.ape *.wv *.wma *.dsf *.dff *.mka *.webm *.mpc *.tta *.tak *.alac *.caf *.mp4)", "All files (*)"]
         onAccepted: app.importUrls(selectedFiles)
     }
     FolderDialog {
         id: folderPicker
-        title: "Import a Music Folder"
+        title: !app.keepOrganized ? "Import a Music Folder"
+               : app.mediaImportMode === "copy" ? "Import a Music Folder (copies go into your media folder)" : "Import a Music Folder (files move into your media folder)"
         onAccepted: app.importUrls([selectedFolder])
     }
 
@@ -510,6 +548,7 @@ ApplicationWindow {
         onFindLyrics: { window.raise(); window.requestActivate(); findLyrics.start() }
     }
     VisualizerWindow { id: visualizer; visible: false }
+    SettingsWindow { id: settingsWindow; visible: false }
     AlbumViewWindow {
         id: albumView
         visible: false
@@ -539,5 +578,9 @@ ApplicationWindow {
         const v = /viz=(\d)/.exec(state)
         if (v) { visualizer.showVisualizer(); visualizer.step(parseInt(v[1]) - visualizer.styleIndex()) }
         if (state.indexOf("light") >= 0) app.theme = 1
+        const sp = /settings=(\d)/.exec(state)
+        if (sp) settingsWindow.showPage(parseInt(sp[1]))
+        if (state.indexOf("demo") >= 0) app.addDemoCollection()
+        if (state.indexOf("flip") >= 0) coverFlow.toggleFlip(coverFlow.currentId)
     }
 }

@@ -35,6 +35,12 @@ class AppController : public QObject {
     Q_PROPERTY(QString playingMedia READ playingMedia NOTIFY mediaChanged)
     Q_PROPERTY(bool albumViewKeepOnTop READ albumViewKeepOnTop WRITE setAlbumViewKeepOnTop NOTIFY settingsChanged)
     // Import + banners
+    Q_PROPERTY(bool keepOrganized READ keepOrganized WRITE setKeepOrganized NOTIFY settingsChanged)
+    Q_PROPERTY(QString mediaImportMode READ mediaImportMode WRITE setMediaImportMode NOTIFY settingsChanged)
+    Q_PROPERTY(QString mediaFolder READ mediaFolder NOTIFY settingsChanged)
+    Q_PROPERTY(bool mediaFolderIsDefault READ mediaFolderIsDefault NOTIFY settingsChanged)
+    Q_PROPERTY(bool hasDemo READ hasDemo NOTIFY demoChanged)
+    Q_PROPERTY(QString dataFolder READ dataFolder CONSTANT)
     Q_PROPERTY(bool importing READ importing NOTIFY importChanged)
     Q_PROPERTY(QString importStatus READ importStatus NOTIFY importChanged)
     Q_PROPERTY(QString bannerText READ bannerText NOTIFY bannerChanged)
@@ -81,6 +87,26 @@ public:
     bool writeEditsToFiles() const { return m_settings.value("tags.writeEditsToFiles", false).toBool(); }
     void setWriteEditsToFiles(bool v) { m_settings.setValue("tags.writeEditsToFiles", v); emit settingsChanged(); }
     bool canEmbedArtwork() const;
+
+    // Keep media organized (MediaLibrarySettings): media.keepOrganized, media.importMode, media.folder.
+    bool keepOrganized() const { return m_settings.value("media.keepOrganized", false).toBool(); }
+    void setKeepOrganized(bool v);
+    QString mediaImportMode() const { return m_settings.value("media.importMode", "copy").toString() == "move" ? "move" : "copy"; }
+    void setMediaImportMode(const QString &mode);
+    QString mediaFolder() const;
+    bool mediaFolderIsDefault() const;
+    Q_INVOKABLE void setMediaFolder(const QUrl &folder);
+    Q_INVOKABLE void resetMediaFolder();
+    Q_INVOKABLE void revealMediaFolder();
+    Q_INVOKABLE int tracksOutsideMediaFolder() const;
+    Q_INVOKABLE void organizeExisting();
+    // Demo collection.
+    bool hasDemo() const;
+    Q_INVOKABLE void addDemoCollection();
+    Q_INVOKABLE void removeDemoCollection();
+    QString dataFolder() const;
+    Q_INVOKABLE void revealDataFolder();
+    Q_INVOKABLE void removeAll();
 
     bool importing() const;
     QString importStatus() const { return m_importStatus; }
@@ -157,6 +183,8 @@ public:
     Q_INVOKABLE QString mediaFor(const QString &albumId) const;          // "cd", "vinyl", "cassette"
     Q_INVOKABLE QString albumMediaOverride(const QString &albumId) const; // "" when it follows the toolbar
     Q_INVOKABLE void setAlbumMedia(const QString &albumId, const QString &media);
+    // How far through the playing album playback is (0…1), for the cassette reels.
+    Q_INVOKABLE double albumProgress() const;
     QString playingMedia() const { return m_player->hasTrack() ? mediaFor(m_player->currentAlbumIdString()) : QString(); }
 
 signals:
@@ -171,6 +199,7 @@ signals:
     void lyricsSaved();
     void mediaChanged();
     void artworkSaved();
+    void demoChanged();
 
 private:
     void showBanner(const QString &text, const QString &details, const QString &tone);
@@ -178,6 +207,8 @@ private:
     void runFileJob(std::function<QString()> job);
     void embedArtwork(const QUuid &albumID, const QByteArray &data);
     void applyAnalog();
+    void applyMediaOptions();
+    void revealFolder(const QString &path);
     void syncImages();
     void loadLyricsForCurrent();
     QVector<QUuid> tracksForAlbums(const QStringList &albumIds) const;
@@ -192,6 +223,7 @@ private:
     class QThreadPool *m_filePool = nullptr;
     LastFmScrobbler *m_lastfm = nullptr;
     int m_mediaRevision = 0;
+    bool m_generatingDemo = false;
 
     QString m_importStatus;
     QString m_bannerText, m_bannerDetails, m_bannerTone;

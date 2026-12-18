@@ -5,6 +5,8 @@
 #include "audio/PlaybackEngine.h"
 #include "core/Artwork.h"
 #include "core/LibraryStore.h"
+#include "core/DemoLibrary.h"
+#include "core/MediaOrganizer.h"
 #include "core/Palette.h"
 #include "core/Paths.h"
 #include "core/TagWriter.h"
@@ -23,8 +25,11 @@
 
 AppController::AppController(LibraryStore *library, PlaybackEngine *engine, Player *player, ArtworkImageProvider *images, QObject *parent)
     : QObject(parent), m_library(library), m_engine(engine), m_player(player),
-      m_albums(new AlbumModel(library, this)), m_images(images), m_filePool(new QThreadPool(this)) {
+      m_images(images), m_filePool(new QThreadPool(this)) {
     m_filePool->setMaxThreadCount(1);
+    // The image provider must know new albums before the model resets and covers ask for them.
+    connect(library, &LibraryStore::changed, this, &AppController::syncImages);
+    m_albums = new AlbumModel(library, this);
     // Last.fm: listening progress comes from the player.
     m_lastfm = new LastFmScrobbler(this);
     connect(player, &Player::trackStarted, this, [this](const QUuid &id) {
@@ -39,10 +44,14 @@ AppController::AppController(LibraryStore *library, PlaybackEngine *engine, Play
     connect(player, &Player::stateChanged, this, &AppController::applyAnalog);
     connect(library, &LibraryStore::changed, this, &AppController::applyAnalog);
     applyAnalog();
-    connect(library, &LibraryStore::changed, this, &AppController::syncImages);
+    applyMediaOptions();
+    connect(library, &LibraryStore::changed, this, &AppController::demoChanged);
     connect(library, &LibraryStore::changed, this, &AppController::queueItemsChanged);
     connect(library, &LibraryStore::importProgress, this, [this](int done, int total, const QString &current) {
-        m_importStatus = total > 0 ? QString("Importing %1 of %2 — %3").arg(done + 1).arg(total).arg(current) : current;
+        QString verb = "Importing", name = current;
+        for (const char *v : {"Copying ", "Moving "})
+            if (current.startsWith(QLatin1String(v))) { verb = QString(v).trimmed(); name = current.mid(int(strlen(v))); }
+        m_importStatus = total > 0 ? QString("%1 %2 of %3 — %4").arg(verb).arg(done + 1).arg(total).arg(name) : current;
         emit importChanged();
     });
     connect(library, &LibraryStore::importFinished, this, [this](const QString &headline, const QString &details) {
@@ -88,7 +97,74 @@ void AppController::setBrowsedAlbumId(const QString &id) {
     emit browsedChanged();
 }
 
-bool AppController::importing() const { return m_library->isImporting(); }
+bool AppController::importing() const { return m_library->isImporting() || m_generatingDemo; }
+
+// ---------- keep media organized ----------
+
+void AppController::applyMediaOptions() {
+    m_library->setMediaOptions({keepOrganized(), MediaOrganizer::modeFromName(mediaImportMode()), mediaFolder()});
+}
+void AppController::setKeepOrganized(bool v) { m_settings.setValue("media.keepOrganized", v); applyMediaOptions(); emit settingsChanged(); }
+void AppController::setMediaImportMode(const QString &mode) {
+    m_settings.setValue("media.importMode", mode == "move" ? "move" : "copy");
+    applyMediaOptions();
+    emit settingsChanged();
+}
+QString AppController::mediaFolder() const {
+    const QString stored = m_settings.value("media.folder").toString();
+    return QDir::toNativeSeparators(stored.isEmpty() ? MediaOrganizer::defaultFolder() : stored);
+}
+bool AppController::mediaFolderIsDefault() const { return m_settings.value("media.folder").toString().isEmpty(); }
+void AppController::setMediaFolder(const QUrl &folder) {
+    const QString path = QDir::cleanPath(folder.toLocalFile());
+    if (path.isEmpty()) return;
+    if (path == QDir::cleanPath(MediaOrganizer::defaultFolder())) m_settings.remove("media.folder");
+    else m_settings.setValue("media.folder", path);
+    applyMediaOptions();
+    emit settingsChanged();
+}
+void AppController::resetMediaFolder() { m_settings.remove("media.folder"); applyMediaOptions(); emit settingsChanged(); }
+void AppController::revealFolder(const QString &path) {
+    QDir().mkpath(path);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+void AppController::revealMediaFolder() { revealFolder(QDir::fromNativeSeparators(mediaFolder())); }
+int AppController::tracksOutsideMediaFolder() const { return int(m_library->tracksOutsideMediaFolder().size()); }
+void AppController::organizeExisting() {
+    applyMediaOptions();
+    m_library->organizeExisting();
+    emit importChanged();
+}
+
+// ---------- demo collection & data ----------
+
+bool AppController::hasDemo() const { return m_library->hasDemoContent(); }
+void AppController::addDemoCollection() {
+    if (m_generatingDemo || m_library->isImporting()) return;
+    m_generatingDemo = true;
+    m_importStatus = "Making the demo collection…";
+    emit importChanged();
+    auto *watcher = new QFutureWatcher<std::optional<QVector<DemoLibrary::Generated>>>(this);
+    connect(watcher, &QFutureWatcher<std::optional<QVector<DemoLibrary::Generated>>>::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        m_generatingDemo = false;
+        m_importStatus.clear();
+        emit importChanged();
+        const auto out = watcher->result();
+        if (!out) { showBanner("The demo collection couldn’t be created.", QString(), "warning"); return; }
+        QVector<Album> albums;
+        QVector<Track> tracks;
+        for (const DemoLibrary::Generated &g : *out) { albums.append(g.album); tracks += g.tracks; }
+        m_library->addGenerated(albums, tracks);
+        showBanner(QString("Added %1 demo albums.").arg(albums.size()), "Remove them any time in Settings › Media and Demo.", "success");
+        if (!albums.isEmpty()) setBrowsedAlbumId(albums.first().id.toString(QUuid::WithoutBraces));
+    });
+    watcher->setFuture(QtConcurrent::run([] { return DemoLibrary::generate(Paths::ensure(Paths::dataDir() + "/Demo")); }));
+}
+void AppController::removeDemoCollection() { m_library->removeDemoContent(); }
+QString AppController::dataFolder() const { return QDir::toNativeSeparators(Paths::dataDir()); }
+void AppController::revealDataFolder() { revealFolder(Paths::dataDir()); }
+void AppController::removeAll() { m_library->removeAll(); }
 
 void AppController::showBanner(const QString &text, const QString &details, const QString &tone) {
     m_bannerText = text; m_bannerDetails = details; m_bannerTone = tone;
@@ -589,4 +665,18 @@ void AppController::applyAnalog() {
         if (media == "cassette") { p.hiss = number("analog.cassette.hiss", 0.20); p.wowFlutter = number("analog.cassette.wowFlutter", 0.10); p.tapeColor = 1; }
     }
     m_engine->setAnalog(p);
+}
+
+double AppController::albumProgress() const {
+    const auto id = m_player->currentTrackID();
+    const Album *a = id ? m_library->albumOfTrack(*id) : nullptr;
+    if (!a) return 0;
+    double before = 0, total = 0;
+    bool seen = false;
+    for (const Track *t : m_library->tracksOf(*a)) {
+        if (t->id == *id) seen = true;
+        else if (!seen) before += t->duration;
+        total += t->duration;
+    }
+    return total > 0 ? std::clamp((before + m_player->position()) / total, 0.0, 1.0) : 0;
 }
