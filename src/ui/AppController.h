@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Lyrics.h"
 #include "core/MusicLookupClient.h"
+#include "core/LastFm.h"
 #include <QObject>
 #include <QSettings>
 #include <QUrl>
@@ -18,6 +19,7 @@ class AppController : public QObject {
     Q_OBJECT
     Q_PROPERTY(AlbumModel *albums READ albums CONSTANT)
     Q_PROPERTY(Player *player READ player CONSTANT)
+    Q_PROPERTY(LastFmScrobbler *lastfm READ lastfm CONSTANT)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString debugState READ debugState CONSTANT)
     // Settings (same key names as the macOS UserDefaults)
@@ -56,6 +58,7 @@ public:
 
     AlbumModel *albums() const { return m_albums; }
     Player *player() const { return m_player; }
+    LastFmScrobbler *lastfm() const { return m_lastfm; }
     QString version() const { return QStringLiteral(COVERFLOW_VERSION); }
     QString debugState() const { return qEnvironmentVariable("COVERFLOW_DEBUG_STATE"); }
 
@@ -175,6 +178,7 @@ private:
     MusicLookupClient m_lookup;
     QSettings m_settings;
     class QThreadPool *m_filePool = nullptr;
+    LastFmScrobbler *m_lastfm = nullptr;
 
     QString m_importStatus;
     QString m_bannerText, m_bannerDetails, m_bannerTone;

@@ -23,6 +23,16 @@ AppController::AppController(LibraryStore *library, PlaybackEngine *engine, Play
     : QObject(parent), m_library(library), m_engine(engine), m_player(player),
       m_albums(new AlbumModel(library, this)), m_images(images), m_filePool(new QThreadPool(this)) {
     m_filePool->setMaxThreadCount(1);
+    // Last.fm: listening progress comes from the player.
+    m_lastfm = new LastFmScrobbler(this);
+    connect(player, &Player::trackStarted, this, [this](const QUuid &id) {
+        const Track *t = m_library->track(id);
+        m_lastfm->newPlayback(t ? std::optional<Track>(*t) : std::nullopt, t ? t->duration : m_player->duration(), m_player->position());
+    });
+    auto observe = [this] { if (m_player->hasTrack()) m_lastfm->observe(m_player->position(), m_player->duration(), m_player->isPlaying()); };
+    connect(player, &Player::positionChanged, this, observe);
+    connect(player, &Player::stateChanged, this, observe);
+    connect(player, &Player::seeked, m_lastfm, &LastFmScrobbler::seek);
     connect(library, &LibraryStore::changed, this, &AppController::syncImages);
     connect(library, &LibraryStore::changed, this, &AppController::queueItemsChanged);
     connect(library, &LibraryStore::importProgress, this, [this](int done, int total, const QString &current) {

@@ -22,6 +22,7 @@ add_library(coverflow_core STATIC
     src/core/Paths.h src/core/Paths.cpp
     src/core/Palette.h src/core/Palette.cpp
     src/core/TagWriter.h src/core/TagWriter.cpp
+    src/core/LastFm.h src/core/LastFm.cpp
     src/audio/Decoder.h src/audio/Decoder.cpp
     src/audio/PlaybackEngine.h src/audio/PlaybackEngine.cpp
     src/audio/Player.h src/audio/Player.cpp
@@ -30,6 +31,9 @@ target_include_directories(coverflow_core PUBLIC src)
 target_link_libraries(coverflow_core PUBLIC
     Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
     PkgConfig::TAGLIB PkgConfig::FFMPEG)
+if(WIN32)
+    target_link_libraries(coverflow_core PUBLIC advapi32)
+endif()
 target_compile_definitions(coverflow_core PUBLIC COVERFLOW_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(CoverFlow WIN32

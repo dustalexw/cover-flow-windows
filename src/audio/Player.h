@@ -90,6 +90,7 @@ signals:
     void queueChanged();
     void errorChanged();
     void trackStarted(const QUuid &trackID);   // for scrobbling / lastPlayed
+    void seeked(double seconds);
 
 private:
     void load(int index, bool autoplay, double at = 0);

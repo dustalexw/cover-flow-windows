@@ -231,6 +231,7 @@ void Player::previous() {
 
 void Player::seek(double seconds) {
     seconds = std::clamp(seconds, 0.0, std::max(0.0, duration()));
+    emit seeked(seconds);
     if (m_loaded) m_engine->seek(seconds);
     else { m_pausedAt = seconds; emit positionChanged(); }
     scheduleSave();
