@@ -345,10 +345,12 @@ QImage render(const QImage &sceneImage, const Palette::AlbumPalette &colors, dou
     const double br = colors.background.redF(), bg = colors.background.greenF(), bb = colors.background.blueF();
     const double s = clampv(strength, 0.0, 1.0);
     const int width = raster.width(), height = raster.height();
+    uchar *bits = raster.bits();             // detach once, before the rows run in parallel
+    const qsizetype stride = raster.bytesPerLine();
     std::vector<int> rows(height);
     std::iota(rows.begin(), rows.end(), 0);
     QtConcurrent::blockingMap(rows, [&](int y) {
-        uint8_t *line = raster.scanLine(y);
+        uint8_t *line = bits + y * stride;
         const double headerFade = clampv((double(y) / height - 0.12) / 0.2, 0.0, 1.0);
         const double header = 0.65 + 0.35 * headerFade * headerFade * (3 - 2 * headerFade);
         for (int x = 0; x < width; ++x) {
