@@ -127,8 +127,8 @@ ApplicationWindow {
                     SectionTitle { text: "Back Covers & Disc Art" }
                     Choice {
                         label: "When turning a cover over"; key: "coverFlip.style"; fallback: "flip"
-                        values: ["flip", "spin", "back"]
-                        labels: ["Flip, with Discs Sliding Out", "Flip, with a Spinning Disc", "Flip to the Back Cover Only"]
+                        values: ["flip", "spin", "back", "jewel"]
+                        labels: ["Flip, with Discs Sliding Out", "Flip, with a Spinning Disc", "Flip to the Back Cover Only", "Open Like a Jewel Case"]
                     }
                     Note { text: "Flip a cover in Cover Flow (F or Alt-click) to see its back and its discs. Cover Flow looks for images named like “Back.jpg” or “CD1.png” beside your music (and in Scans or Artwork folders), pictures embedded in the files, and online in the Cover Art Archive and TheAudioDB (Find Back Cover & Disc Art Online)." }
                     RowLayout {

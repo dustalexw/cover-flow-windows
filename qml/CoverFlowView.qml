@@ -151,7 +151,12 @@ FocusScope {
                 readonly property real pw: art.paintedWidth > 0 ? art.paintedWidth : size
                 readonly property real ph: art.paintedHeight > 0 ? art.paintedHeight : size
                 readonly property real turned: media === "cd" ? flipAngle : 0
-                property real flipAngle: flipped && media === "cd" ? 180 : 0
+                readonly property bool jewel: media === "cd" && root.turnStyle === "jewel"
+                property real flipAngle: flipped && media === "cd" && !jewel ? 180 : 0
+                // Jewel case: the lid swings open on its left hinge (0 closed … 1 open).
+                property real openness: flipped && jewel ? 1 : 0
+                Behavior on openness { NumberAnimation { duration: Theme.reduceMotion ? 0 : 700; easing.type: Easing.InOutCubic } }
+                readonly property real lidAngle: -165 * openness
                 Behavior on flipAngle { NumberAnimation { duration: Theme.reduceMotion ? 0 : 520; easing.type: Easing.InOutCubic } }
                 property real slide: out ? 1 : 0
                 Behavior on slide { NumberAnimation { duration: Theme.reduceMotion ? 0 : 650; easing.type: Easing.OutCubic } }
@@ -206,7 +211,7 @@ FocusScope {
                 }
                 // ----- CD discs (behind the cover, slide out when it is turned over) -----
                 Repeater {
-                    model: cover.media === "cd" && root.turnStyle !== "back" && cover.centred && (cover.flipped || cover.slide > 0)
+                    model: cover.media === "cd" && root.turnStyle !== "back" && !cover.jewel && cover.centred && (cover.flipped || cover.slide > 0)
                            ? Math.max(1, Math.min(3, cover.album.discCount || 1)) : 0
                     Image {
                         required property int index
@@ -222,6 +227,52 @@ FocusScope {
                         RotationAnimator on rotation {
                             from: 0; to: 360; duration: 2400; loops: Animation.Infinite
                             running: root.turnStyle === "spin" && cover.slide > 0.9 && !Theme.reduceMotion
+                        }
+                    }
+                }
+                // ----- jewel case: the tray with the disc on its hub -----
+                Item {
+                    visible: cover.openness > 0.001
+                    x: art.paintedX; y: art.paintedY
+                    width: cover.pw; height: cover.ph
+                    z: -0.5
+                    Rectangle {
+                        anchors.fill: parent; radius: 3
+                        gradient: Gradient { GradientStop { position: 0; color: "#292929" } GradientStop { position: 1; color: "#0d0d0d" } }
+                        border.color: Qt.rgba(1, 1, 1, 0.12)
+                    }
+                    Rectangle {   // moulded ring around the disc well
+                        anchors.centerIn: parent
+                        width: Math.min(cover.pw, cover.ph) * 0.95; height: width; radius: width / 2
+                        color: "transparent"; border.color: Qt.rgba(1, 1, 1, 0.07); border.width: Math.max(1, cover.size * 0.006)
+                    }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: Math.min(cover.pw, cover.ph) * 0.88; height: width; radius: width / 2
+                        color: Qt.rgba(0, 0, 0, 0.35)
+                    }
+                    Image {
+                        anchors.centerIn: parent
+                        width: Math.min(cover.pw, cover.ph) * 0.86; height: width
+                        source: cover.openness > 0.001 ? "image://artwork/disc/" + cover.album.albumId + "/1/" + cover.rev : ""
+                        sourceSize: Qt.size(720, 720)
+                        asynchronous: true
+                        smooth: true
+                    }
+                    Rectangle {   // the hub's clear ring and centre hole
+                        anchors.centerIn: parent
+                        width: cover.size * 0.16; height: width; radius: width / 2
+                        color: Qt.rgba(1, 1, 1, 0.10)
+                        border.color: Qt.rgba(1, 1, 1, 0.28); border.width: Math.max(1, cover.size * 0.01)
+                        Rectangle { anchors.centerIn: parent; width: cover.size * 0.05; height: width; radius: width / 2; color: "#0f0f0f" }
+                    }
+                    Rectangle {   // hinge ribs
+                        width: cover.size * 0.055; height: parent.height
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.10) }
+                            GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, 0.25) }
+                            GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.08) }
                         }
                     }
                 }
@@ -317,8 +368,11 @@ FocusScope {
                     smooth: true
                     readonly property real paintedX: (width - paintedWidth) / 2
                     readonly property real paintedY: (height - paintedHeight) / 2
-                    transform: Rotation { origin.x: cover.size / 2; origin.y: cover.size / 2; axis { x: 0; y: 1; z: 0 } angle: cover.flipAngle }
-                    visible: cover.flipAngle < 90
+                    transform: [
+                        Rotation { origin.x: cover.size / 2; origin.y: cover.size / 2; axis { x: 0; y: 1; z: 0 } angle: cover.flipAngle },
+                        Rotation { origin.x: art.paintedX; origin.y: cover.size / 2; axis { x: 0; y: 1; z: 0 } angle: cover.lidAngle }
+                    ]
+                    visible: cover.flipAngle < 90 && cover.lidAngle > -90
                     opacity: status === Image.Ready ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 200 } }
                     Rectangle {
@@ -326,6 +380,75 @@ FocusScope {
                         color: "black"
                         opacity: (Theme.dark ? 0.40 : 0.22) * cover.shade
                     }
+                }
+                // The inside of the jewel case lid: the booklet's first page (or a plain
+                // page with the title) behind the plastic, seen once the lid passes edge-on.
+                Item {
+                    visible: cover.lidAngle <= -90
+                    x: art.paintedX; y: art.paintedY
+                    width: cover.pw; height: cover.ph
+                    transform: [
+                        Scale { origin.x: cover.pw / 2; xScale: -1 },
+                        Rotation { origin.x: 0; origin.y: cover.ph / 2; axis { x: 0; y: 1; z: 0 } angle: cover.lidAngle }
+                    ]
+                    Rectangle {
+                        anchors.fill: parent; radius: 3
+                        visible: !(cover.album.bookletCount > 0)
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: Qt.darker(cover.album.tint || "#2e2e2e", 1.1) }
+                            GradientStop { position: 1; color: "#0b0b0b" }
+                        }
+                        Column {
+                            anchors.centerIn: parent
+                            width: parent.width * 0.72
+                            spacing: cover.size * 0.02
+                            Label { width: parent.width; text: cover.album.title || ""; color: Qt.rgba(1, 1, 1, 0.75); font.family: Theme.serif; font.pixelSize: Math.max(7, cover.size * 0.045); font.weight: Font.DemiBold; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; maximumLineCount: 3 }
+                            Label { width: parent.width; text: (cover.album.artist || "").toUpperCase(); color: Qt.rgba(1, 1, 1, 0.5); font.pixelSize: Math.max(5, cover.size * 0.026); font.letterSpacing: cover.size * 0.003; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
+                        }
+                    }
+                    Rectangle {
+                        anchors.fill: parent; radius: 3
+                        visible: cover.album.bookletCount > 0
+                        color: "#121212"
+                        Repeater {   // page edges peeking out under a multi-page booklet
+                            model: Math.min(3, Math.max(0, (cover.album.bookletCount || 0) - 1))
+                            Rectangle {
+                                required property int index
+                                x: parent.width * 0.035 - (index + 1) * cover.size * 0.006
+                                y: parent.height * 0.035 + (index + 1) * cover.size * 0.006
+                                width: parent.width * 0.93; height: parent.height * 0.93
+                                color: Qt.rgba(0.92 - index * 0.08, 0.92 - index * 0.08, 0.92 - index * 0.08, 1)
+                            }
+                        }
+                        Image {
+                            anchors.centerIn: parent
+                            width: parent.width * 0.93; height: parent.height * 0.93
+                            source: cover.lidAngle <= -90 && cover.album.bookletCount > 0 ? "image://artwork/booklet/" + cover.album.albumId + "/1/" + cover.rev : ""
+                            sourceSize: Qt.size(720, 720)
+                            // A spread (much wider than tall) shows its left-most page, the one facing the disc.
+                            fillMode: Image.PreserveAspectCrop
+                            horizontalAlignment: Image.AlignLeft
+                            asynchronous: true
+                        }
+                        Rectangle {
+                            visible: cover.album.bookletCount > 1
+                            x: parent.width * 0.05; y: parent.height * 0.05
+                            width: pages.implicitWidth + cover.size * 0.04; height: pages.implicitHeight + cover.size * 0.012
+                            radius: height / 2; color: Qt.rgba(0, 0, 0, 0.55)
+                            Label { id: pages; anchors.centerIn: parent; text: cover.album.bookletCount + " pages"; color: Qt.rgba(1, 1, 1, 0.85); font.pixelSize: Math.max(6, cover.size * 0.028); font.weight: Font.DemiBold }
+                        }
+                    }
+                    Rectangle {   // clear plastic: sheen, hinge ribs and edge
+                        anchors.fill: parent; radius: 3
+                        border.color: Qt.rgba(1, 1, 1, 0.2)
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.05) }
+                            GradientStop { position: 0.5; color: "transparent" }
+                            GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.12) }
+                        }
+                    }
+                    Rectangle { x: parent.width - width; width: cover.size * 0.055; height: parent.height; color: Qt.rgba(1, 1, 1, 0.06) }
                 }
                 // The back of the sleeve (scanned back, or a printed track list).
                 Image {
@@ -569,7 +692,7 @@ FocusScope {
                     id: mediaButton
                     readonly property string media: { app.mediaRevision; root.revision; return app.mediaFor(caption.album.albumId) }
                     readonly property bool flippedHere: root.flippedId === caption.album.albumId
-                    text: media === "vinyl" ? "Record" : media === "cassette" ? "Cassette" : (flippedHere ? "Front" : "Flip")
+                    text: media === "vinyl" ? "Record" : media === "cassette" ? "Cassette" : (root.turnStyle === "jewel" ? (flippedHere ? "Close" : "Open") : flippedHere ? "Front" : "Flip")
                     onClicked: root.toggleFlip(caption.album.albumId)
                     ToolTip.visible: hovered
                     ToolTip.text: media === "cd" ? "Turn the cover over (F). Right-click for options." : "Take it out of its sleeve (F). Right-click for options."
@@ -593,7 +716,7 @@ FocusScope {
                         Menu {
                             title: "Turning Covers Over"
                             Repeater {
-                                model: [["flip", "Flip, with Discs Sliding Out"], ["spin", "Flip, with a Spinning Disc"], ["back", "Flip to the Back Cover Only"]]
+                                model: [["flip", "Flip, with Discs Sliding Out"], ["spin", "Flip, with a Spinning Disc"], ["back", "Flip to the Back Cover Only"], ["jewel", "Open Like a Jewel Case"]]
                                 MenuItem {
                                     required property var modelData
                                     text: modelData[1]; checkable: true

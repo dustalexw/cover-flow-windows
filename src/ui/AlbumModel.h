@@ -14,7 +14,7 @@ class AlbumModel : public QAbstractListModel {
 public:
     enum Roles { IdRole = Qt::UserRole + 1, TitleRole, ArtistRole, YearRole, GenreRole, TrackCountRole, DurationRole,
                  ArtworkRole, TintRole, AspectRole, IsDemoRole, MissingMetadataRole, MetaRole,
-                 HasBackRole, DiscCountRole, MediaRevRole, AutoMediaRole };
+                 HasBackRole, DiscCountRole, MediaRevRole, AutoMediaRole, BookletCountRole, HasDiscArtRole };
     explicit AlbumModel(LibraryStore *library, QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = {}) const override;

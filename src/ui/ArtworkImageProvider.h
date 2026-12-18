@@ -21,6 +21,7 @@ public:
     struct Entry {
         QString artworkFile, title, artist, tintHex, backFile;
         QStringList discFiles;          // disc 1, 2, … ("" where missing)
+        QStringList bookletFiles;       // booklet pages in order
         QStringList trackTitles;
         QVector<double> trackDurations;
     };
@@ -28,7 +29,7 @@ public:
 
     QImage load(const QString &id, const QSize &requestedSize);   // synchronous, any thread
     // Media routes: back/<album>/<v>, disc/<album>/<n>/<v>, vinyl/<album>/<v>/<black|album>,
-    // sheen/<v>, cassette/<album>/<v>/<shell>, reel/<fill 0-100>.
+    // booklet/<album>/<page>/<v>, sheen/<v>, cassette/<album>/<v>/<shell>, reel/<fill 0-100>.
     QImage render(const QString &id, int pixels, const Entry &entry);
 
 private:

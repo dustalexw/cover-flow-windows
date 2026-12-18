@@ -41,7 +41,7 @@ QQuickImageResponse *ArtworkImageProvider::requestImageResponse(const QString &i
 }
 
 QImage ArtworkImageProvider::load(const QString &id, const QSize &requestedSize) {
-    static const QStringList routes = {"back", "disc", "vinyl", "sheen", "cassette", "reel"};
+    static const QStringList routes = {"back", "disc", "booklet", "vinyl", "sheen", "cassette", "reel"};
     const QString first = id.section('/', 0, 0);
     const bool media = routes.contains(first);
     const QUuid albumID = QUuid::fromString(media ? id.section('/', 1, 1) : first);
@@ -82,6 +82,10 @@ QImage ArtworkImageProvider::render(const QString &id, int pixels, const Entry &
         }
         const QColor base = e.tintHex.isEmpty() ? ArtworkStore::placeholderColor(e.title, e.artist) : QColor(e.tintHex);
         return MediaArt::printedBack(base, e.title, e.artist, e.trackTitles, std::min(pixels, 720));
+    }
+    if (route == "booklet") {
+        const QString file = e.bookletFiles.value(std::max(1, parts.value(2).toInt()) - 1);
+        return file.isEmpty() ? QImage() : ArtworkStore::decode(file, pixels);
     }
     if (route == "disc") {
         const int n = std::max(1, parts.value(2).toInt());

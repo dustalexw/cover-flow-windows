@@ -82,6 +82,8 @@ QVariant AlbumModel::data(const QModelIndex &index, int role) const {
         return QString::number(h);
     }
     case AutoMediaRole: return automaticMedia(a->year, a->genre);
+    case BookletCountRole: return int(a->imagesOfKind("booklet").size());
+    case HasDiscArtRole: return !a->imagesOfKind("disc").isEmpty();
     case MetaRole: {
         // "year · N tracks · duration · genre"
         QStringList parts;
@@ -101,7 +103,8 @@ QHash<int, QByteArray> AlbumModel::roleNames() const {
     return {{IdRole, "albumId"}, {TitleRole, "title"}, {ArtistRole, "artist"}, {YearRole, "year"}, {GenreRole, "genre"},
             {TrackCountRole, "trackCount"}, {DurationRole, "duration"}, {ArtworkRole, "artwork"}, {TintRole, "tint"},
             {AspectRole, "aspect"}, {IsDemoRole, "isDemo"}, {MissingMetadataRole, "missingMetadata"}, {MetaRole, "meta"},
-            {HasBackRole, "hasBack"}, {DiscCountRole, "discCount"}, {MediaRevRole, "mediaRev"}, {AutoMediaRole, "autoMedia"}};
+            {HasBackRole, "hasBack"}, {DiscCountRole, "discCount"}, {MediaRevRole, "mediaRev"}, {AutoMediaRole, "autoMedia"},
+            {BookletCountRole, "bookletCount"}, {HasDiscArtRole, "hasDiscArt"}};
 }
 
 int AlbumModel::indexOf(const QString &albumId) const { return int(m_ids.indexOf(QUuid::fromString(albumId))); }

@@ -85,6 +85,7 @@ void AppController::syncImages() {
             while (e.discFiles.size() < n) e.discFiles << QString();
             if (e.discFiles[n - 1].isEmpty()) e.discFiles[n - 1] = d.file;
         }
+        for (const AlbumImage &b : a.imagesOfKind("booklet")) e.bookletFiles << b.file;
         for (const Track *t : m_library->tracksOf(a)) { e.trackTitles << t->title; e.trackDurations << t->duration; }
         entries.insert(a.id, e);
     }
