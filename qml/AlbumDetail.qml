@@ -141,8 +141,21 @@ Popup {
                         MenuSeparator {}
                         MenuItem { text: "Edit Album Info…"; onTriggered: root.editRequested(root.albumId) }
                         MenuItem { text: "Find Artwork Online…"; onTriggered: root.findArtworkRequested(root.albumId) }
-                        MenuItem { text: "Replace Artwork…"; onTriggered: artworkPicker.open() }
+                        Menu {
+                            title: "Choose Artwork from File"
+                            MenuItem { text: "Front Cover…"; onTriggered: { artworkPicker.kind = "front"; artworkPicker.open() } }
+                            MenuItem { text: "Back Cover…"; onTriggered: { artworkPicker.kind = "back"; artworkPicker.open() } }
+                            Repeater {
+                                model: root.info.discNumbers || [1]
+                                MenuItem {
+                                    required property var modelData
+                                    text: (root.info.discNumbers || [1]).length > 1 ? "Disc " + modelData + " Art…" : "Disc Art…"
+                                    onTriggered: { artworkPicker.kind = "disc"; artworkPicker.disc = modelData; artworkPicker.open() }
+                                }
+                            }
+                        }
                         MenuItem { text: "Remove Artwork"; enabled: !!root.info.hasArtwork && !root.info.isDemo; onTriggered: app.removeArtwork(root.albumId) }
+                        MenuItem { text: "Remove Back & Disc Art"; visible: !!root.info.hasExtraImages; height: visible ? implicitHeight : 0; onTriggered: app.removeExtraArtwork(root.albumId) }
                         MenuSeparator {}
                         MenuItem { text: "Remove from Collection…"; onTriggered: root.removeRequested([root.albumId]) }
                     }
@@ -324,8 +337,11 @@ Popup {
 
     FileDialog {
         id: artworkPicker
-        title: "Choose Artwork"
+        property string kind: "front"
+        property int disc: 1
+        title: kind === "back" ? "Choose a Back Cover" : kind === "disc" ? "Choose Disc Art" : "Choose Artwork"
         nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff)"]
-        onAccepted: app.replaceArtwork(root.albumId, selectedFile)
+        onAccepted: kind === "front" ? app.replaceArtwork(root.albumId, selectedFile)
+                                     : app.chooseExtraArtwork(root.albumId, kind, disc, selectedFile)
     }
 }

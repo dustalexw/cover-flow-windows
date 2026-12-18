@@ -140,6 +140,9 @@ public:
     Q_INVOKABLE void revealTrack(const QString &trackId);
     Q_INVOKABLE void replaceArtwork(const QString &albumId, const QUrl &file);
     Q_INVOKABLE void removeArtwork(const QString &albumId);
+    // Choose Artwork from File › Back Cover / Disc Art, and Remove Back & Disc Art.
+    Q_INVOKABLE void chooseExtraArtwork(const QString &albumId, const QString &kind, int disc, const QUrl &file);
+    Q_INVOKABLE void removeExtraArtwork(const QString &albumId);
     // saveToFiles: -1 follows Settings › Editing, 0/1 overrides it for this edit.
     Q_INVOKABLE void updateAlbumInfo(const QString &albumId, const QString &title, const QString &artist, const QString &year, const QString &genre, int saveToFiles = -1);
     Q_INVOKABLE QVariantMap trackInfo(const QString &trackId) const;

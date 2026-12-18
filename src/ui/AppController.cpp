@@ -238,6 +238,15 @@ QVariantMap AppController::albumInfo(const QString &albumId) const {
             {"missingMetadata", a->missingMetadata}, {"hasArtwork", a->artworkFile.has_value()},
             {"artwork", QString("image://artwork/%1/%2").arg(albumId).arg(a->artworkVersion)},
             {"trackCount", int(a->trackIDs.size())},
+            {"hasExtraImages", a->extraImages && !a->extraImages->isEmpty()},
+            {"discNumbers", [&] {
+                QList<int> discs;
+                for (const Track *t : m_library->tracksOf(*a)) if (!discs.contains(t->discNumber.value_or(1))) discs << t->discNumber.value_or(1);
+                std::sort(discs.begin(), discs.end());
+                QVariantList out;
+                for (int d : discs) out << d;
+                return out;
+            }()},
             {"footer", QString("%1 %2, %3").arg(a->trackIDs.size()).arg(a->trackIDs.size() == 1 ? "song" : "songs", AlbumModel::formatLongDuration(total))}};
 }
 
@@ -286,6 +295,18 @@ void AppController::replaceArtwork(const QString &albumId, const QUrl &file) {
     if (!m_library->setArtwork(QUuid::fromString(albumId), data, &error)) showBanner(error, QString(), "warning");
     else { emit artworkSaved(); embedArtwork(QUuid::fromString(albumId), data); }
 }
+
+void AppController::chooseExtraArtwork(const QString &albumId, const QString &kind, int disc, const QUrl &file) {
+    QFile f(file.toLocalFile());
+    if (!f.open(QIODevice::ReadOnly)) { showBanner("That image couldn’t be opened.", QString(), "warning"); return; }
+    QString error;
+    const std::optional<int> number = kind == "disc" ? std::optional<int>(std::max(1, disc)) : std::nullopt;
+    if (!m_library->addExtraImage(QUuid::fromString(albumId), kind, number, f.readAll(), &error))
+        showBanner(error.isEmpty() ? QStringLiteral("That image couldn’t be used.") : error, QString(), "warning");
+    else emit artworkSaved();
+}
+
+void AppController::removeExtraArtwork(const QString &albumId) { m_library->removeExtraImages(QUuid::fromString(albumId)); }
 
 bool AppController::canEmbedArtwork() const { return TagWriter::canEmbedArtwork(); }
 
