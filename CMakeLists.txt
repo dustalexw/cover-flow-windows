@@ -26,6 +26,7 @@ add_library(coverflow_core STATIC
     src/audio/Decoder.h src/audio/Decoder.cpp
     src/audio/PlaybackEngine.h src/audio/PlaybackEngine.cpp
     src/audio/Player.h src/audio/Player.cpp
+    src/audio/VisualizerSignal.h src/audio/VisualizerSignal.cpp
 )
 target_include_directories(coverflow_core PUBLIC src)
 target_link_libraries(coverflow_core PUBLIC
@@ -41,6 +42,7 @@ qt_add_executable(CoverFlow WIN32
     src/ui/AppController.h src/ui/AppController.cpp
     src/ui/AlbumModel.h src/ui/AlbumModel.cpp
     src/ui/ArtworkImageProvider.h src/ui/ArtworkImageProvider.cpp
+    src/ui/VisualizerItem.h src/ui/VisualizerItem.cpp
 )
 if(WIN32)
     target_sources(CoverFlow PRIVATE packaging/coverflow.rc)
@@ -77,6 +79,7 @@ qt_add_qml_module(CoverFlow
         qml/QueuePanel.qml
         qml/EditAlbumDialog.qml
         qml/EditTrackDialog.qml
+        qml/VisualizerWindow.qml
         qml/SeekBar.qml
         qml/TransportControls.qml
         qml/NowPlayingBars.qml

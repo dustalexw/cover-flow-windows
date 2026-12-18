@@ -131,6 +131,7 @@ ApplicationWindow {
             Action { text: "Cover Flow"; shortcut: "Ctrl+1"; checkable: true; checked: app.browseMode === 0; onTriggered: app.browseMode = 0 }
             Action { text: "Grid"; shortcut: "Ctrl+2"; checkable: true; checked: app.browseMode === 1; onTriggered: app.browseMode = 1 }
             MenuSeparator {}
+            Action { text: "Visualizer"; shortcut: "Ctrl+3"; onTriggered: visualizer.showVisualizer() }
             Action { text: "Lyrics"; shortcut: "Ctrl+4"; onTriggered: lyricsWindow.showLyrics() }
             Action { text: "Show Queue"; shortcut: "Ctrl+U"; checkable: true; checked: app.showQueue; onTriggered: app.showQueue = !app.showQueue }
             Action { text: app.albumViewOpen ? "Close Album View" : "Open Album View"; shortcut: "Ctrl+Shift+A"; onTriggered: window.toggleAlbumView() }
@@ -235,6 +236,7 @@ ApplicationWindow {
                 Text { x: 8; anchors.verticalCenter: parent.verticalCenter; text: Glyphs.search; font.family: Glyphs.family; font.pixelSize: 12; color: Theme.secondary }
                 background: Rectangle { radius: 6; color: Theme.fieldBg; border.color: searchField.activeFocus ? Theme.accent : "transparent" }
             }
+            ToolButton { text: Glyphs.visualizer; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: visualizer.showVisualizer(); ToolTip.visible: hovered; ToolTip.text: "Visualizer (Ctrl+3)" }
             ToolButton { text: Glyphs.lyrics; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: lyricsWindow.showLyrics(); ToolTip.visible: hovered; ToolTip.text: "Lyrics" }
             ToolButton { text: Glyphs.queue; font.family: Glyphs.family; checkable: true; checked: app.showQueue; focusPolicy: Qt.NoFocus; onClicked: app.showQueue = !app.showQueue; ToolTip.visible: hovered; ToolTip.text: "Queue" }
             ToolButton {
@@ -507,6 +509,7 @@ ApplicationWindow {
         function showLyrics() { show(); raise(); requestActivate() }
         onFindLyrics: { window.raise(); window.requestActivate(); findLyrics.start() }
     }
+    VisualizerWindow { id: visualizer; visible: false }
     AlbumViewWindow {
         id: albumView
         visible: false
@@ -533,6 +536,8 @@ ApplicationWindow {
         if (state.indexOf("detail") >= 0) detail.openAlbum(first)
         if (state.indexOf("lyrics") >= 0) lyricsWindow.showLyrics()
         if (state.indexOf("albumview") >= 0) showAlbumView()
+        const v = /viz=(\d)/.exec(state)
+        if (v) { visualizer.showVisualizer(); visualizer.step(parseInt(v[1]) - visualizer.styleIndex()) }
         if (state.indexOf("light") >= 0) app.theme = 1
     }
 }

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
+#include <vector>
 #include <mutex>
 #include <thread>
 #include <cmath>
@@ -107,9 +108,26 @@ public:
     QVector<float> recent(int count) const {
         std::lock_guard lock(m_mutex);
         QVector<float> out(count, 0.f);
-        const int have = int(m_history.size());
-        for (int i = 0; i < count && i < have; ++i) out[count - 1 - i] = m_history[have - 1 - i];
+        const qint64 have = std::min<qint64>(m_tapFrames, TapFrames);
+        for (int i = 0; i < count && i < have; ++i) {
+            const qint64 f = (m_tapFrames - 1 - i) % TapFrames;
+            out[count - 1 - i] = 0.5f * (m_tap[2 * f] + m_tap[2 * f + 1]);
+        }
         return out;
+    }
+    // Stereo frames heard since *cursor (at most TapFrames), for the visualizer.
+    int tapSince(qint64 *cursor, QVector<float> &out) const {
+        std::lock_guard lock(m_mutex);
+        qint64 from = std::max(*cursor, m_tapFrames - TapFrames);
+        if (from > m_tapFrames) from = std::max<qint64>(0, m_tapFrames - 1024);
+        const int n = int(m_tapFrames - from);
+        out.resize(n * 2);
+        for (int i = 0; i < n; ++i) {
+            const qint64 f = (from + i) % TapFrames;
+            out[2 * i] = m_tap[2 * f]; out[2 * i + 1] = m_tap[2 * f + 1];
+        }
+        *cursor = m_tapFrames;
+        return n;
     }
 
     bool isSequential() const override { return true; }
@@ -131,10 +149,10 @@ protected:
         } else {
             std::memcpy(data, src, size_t(take * FrameBytes));
         }
-        for (qint64 i = 0; i < take; i += 4) {             // decimated mono history for visualizers
-            m_history.push_back(0.5f * (src[2 * i] + src[2 * i + 1]));
+        for (qint64 i = 0; i < take; ++i) {                // stereo tap for visualizers
+            const qint64 f = m_tapFrames++ % TapFrames;
+            m_tap[2 * f] = src[2 * i]; m_tap[2 * f + 1] = src[2 * i + 1];
         }
-        while (m_history.size() > 8192) m_history.pop_front();
         m_buffer.remove(0, take * FrameBytes);
         m_readFrame += take;
         // Underrun or end: hand out silence so the device keeps a steady clock.
@@ -240,7 +258,9 @@ private:
     std::optional<Command> m_command;
     QByteArray m_buffer;
     std::deque<Segment> m_segments;
-    std::deque<float> m_history;
+    static constexpr qint64 TapFrames = 8192;
+    std::vector<float> m_tap = std::vector<float>(TapFrames * 2, 0.f);
+    qint64 m_tapFrames = 0;
     QHash<qint64, QString> m_paths;
     qint64 m_readFrame = 0, m_writeFrame = 0;
     bool m_endOfStream = false;
@@ -344,6 +364,12 @@ qint64 PlaybackEngine::currentToken() const { return m_reportedToken; }
 
 double PlaybackEngine::position() const { return std::max(0.0, m_lastPosition); }
 double PlaybackEngine::duration() const { return m_lastDuration; }
+
+int PlaybackEngine::tapSince(qint64 *cursor, QVector<float> &stereo) const {
+    if (!m_source) { stereo.clear(); return 0; }
+    return m_source->tapSince(cursor, stereo);
+}
+int PlaybackEngine::sampleRate() const { return m_format.sampleRate() > 0 ? m_format.sampleRate() : 48000; }
 
 QVector<float> PlaybackEngine::recentSamples(int count) const {
     return m_source ? m_source->recent(count) : QVector<float>(count, 0.f);

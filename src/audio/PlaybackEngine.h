@@ -50,6 +50,9 @@ public:
     void setVolume(double v);
     // Last few hundred ms of output, mono, for visualizers.
     QVector<float> recentSamples(int count) const;
+    // Interleaved stereo frames played since *cursor; updates *cursor.
+    int tapSince(qint64 *cursor, QVector<float> &stereo) const;
+    int sampleRate() const;
 
 signals:
     void stateChanged();

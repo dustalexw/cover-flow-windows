@@ -4,6 +4,7 @@
 #include "ui/AlbumModel.h"
 #include "ui/AppController.h"
 #include "ui/ArtworkImageProvider.h"
+#include "ui/VisualizerItem.h"
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -44,6 +45,9 @@ int main(int argc, char *argv[]) {
 
     auto *images = new ArtworkImageProvider;   // owned by the QML engine
     AppController controller(&library, &engine, &player, images);
+
+    VisualizerItem::setEngine(&engine);
+    qmlRegisterType<VisualizerItem>("CoverFlow.Native", 1, 0, "Visualizer");
 
     QQmlApplicationEngine qml;
     qml.addImageProvider("artwork", images);
