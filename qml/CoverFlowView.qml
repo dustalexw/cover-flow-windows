@@ -441,7 +441,7 @@ FocusScope {
                             id: spin
                             from: 0; to: 360; loops: Animation.Infinite
                             duration: (app.mediaRevision, app.setting("analog.vinyl.speed", "33")) === "45" ? 1333 : 1800
-                            running: cover.spinning && cover.slide > 0.9 && !Theme.reduceMotion
+                            running: cover.spinning && cover.slide > 0.9 && !Theme.reduceMotion && !scratchHandle.held
                             onRunningChanged: if (!running) recordImage.rotation = recordImage.rotation % 360
                         }
                     }
@@ -451,6 +451,43 @@ FocusScope {
                         sourceSize: Qt.size(720, 720)
                         asynchronous: true
                         opacity: 0.9
+                    }
+                    // Grab the playing record and turn it by hand: the music follows,
+                    // backwards and forwards, and carries on from there when you let go.
+                    MouseArea {
+                        id: scratchHandle
+                        anchors.fill: parent
+                        enabled: cover.playing && player.hasTrack && cover.slide > 0.9
+                        visible: enabled
+                        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        preventStealing: true
+                        property real lastAngle: 0
+                        property real turned: 0
+                        property bool held: false
+                        readonly property real rpm: { const s = app.recordSpeed(cover.album.albumId); return s === "45" ? 45 : s === "78" ? 78 : 100 / 3 }
+                        function angleAt(mx, my) { return Math.atan2(my - height / 2, mx - width / 2) * 180 / Math.PI }
+                        onPressed: (mouse) => {
+                            const dx = mouse.x - width / 2, dy = mouse.y - height / 2
+                            if (dx * dx + dy * dy > width * width / 4) { mouse.accepted = false; return }
+                            lastAngle = angleAt(mouse.x, mouse.y); turned = 0; held = true
+                            app.beginScratch(false)
+                        }
+                        onPositionChanged: (mouse) => {
+                            if (!held) return
+                            const dx = mouse.x - width / 2, dy = mouse.y - height / 2
+                            if (dx * dx + dy * dy < width * width * 0.0025) return   // too close to the spindle
+                            const angle = angleAt(mouse.x, mouse.y)
+                            let delta = angle - lastAngle
+                            while (delta > 180) delta -= 360
+                            while (delta < -180) delta += 360
+                            turned += delta; lastAngle = angle
+                            recordImage.rotation += delta
+                            app.scratchTo(turned / (rpm * 6))
+                        }
+                        function release() { if (held) { held = false; app.endScratch() } }
+                        onReleased: release()
+                        onCanceled: release()
+                        Component.onDestruction: release()
                     }
                     // A thin paper inner sleeve between the record and the jacket.
                     Rectangle {
@@ -500,6 +537,35 @@ FocusScope {
                         sourceSize: Qt.size(720, 460)
                         asynchronous: true
                         smooth: true
+                    }
+                }
+                // ----- 8-track: the cartridge slides out of its sleeve; Program moves the head -----
+                Item {
+                    id: eight
+                    visible: cover.media === "eightTrack" && cover.slide > 0.01
+                    z: -1
+                    width: cover.pw * 0.96; height: width * 0.77
+                    x: art.paintedX + (cover.pw - width) / 2 + cover.slide * cover.pw * 0.6
+                    y: art.paintedY + (cover.ph - height) / 2
+                    readonly property int program: { player.position; return cover.playing ? app.currentProgram() : 0 }
+                    Image {
+                        anchors.fill: parent
+                        source: eight.visible ? "image://artwork/eight/" + cover.album.albumId + "/" + cover.rev + "/" + eight.program : ""
+                        sourceSize: Qt.size(720, 555)
+                        asynchronous: true
+                        smooth: true
+                    }
+                    // The Program button, on the open end.
+                    ToolButton {
+                        visible: cover.playing && cover.slide > 0.9
+                        x: eight.width * 0.86; y: eight.height * 0.02
+                        width: eight.width * 0.13; height: width
+                        text: "P" + Math.max(1, eight.program)
+                        font.pixelSize: Math.max(9, width * 0.32); font.bold: true
+                        palette.buttonText: "#f2ead6"
+                        background: Rectangle { radius: width / 2; color: parent.hovered ? "#7a1f14" : "#5a160d"; border.color: "#00000080" }
+                        ToolTip.visible: hovered; ToolTip.text: "Program: on to the next quarter of the album"
+                        onClicked: app.nextProgram()
                     }
                 }
                 Image {
@@ -837,7 +903,7 @@ FocusScope {
                     id: mediaButton
                     readonly property string media: { app.mediaRevision; root.revision; return app.mediaFor(caption.album.albumId) }
                     readonly property bool flippedHere: root.flippedId === caption.album.albumId
-                    text: media === "vinyl" ? "Record" : media === "cassette" ? "Cassette" : (root.turnStyle === "jewel" ? (flippedHere ? "Close" : "Open") : flippedHere ? "Front" : "Flip")
+                    text: media === "vinyl" ? "Record" : media === "cassette" ? "Cassette" : media === "eightTrack" ? "8-Track" : (root.turnStyle === "jewel" ? (flippedHere ? "Close" : "Open") : flippedHere ? "Front" : "Flip")
                     onClicked: root.toggleFlip(caption.album.albumId)
                     ToolTip.visible: hovered
                     ToolTip.text: media === "cd" ? "Turn the cover over (F). Right-click for options." : "Take it out of its sleeve (F). Right-click for options."
@@ -849,7 +915,7 @@ FocusScope {
                         Menu {
                             title: "Show This Album As"
                             Repeater {
-                                model: [["", "Follow the Toolbar"], ["cd", "Compact Disc"], ["vinyl", "Vinyl LP"], ["cassette", "Cassette"], ["auto", "Auto (from Metadata)"]]
+                                model: [["", "Follow the Toolbar"], ["cd", "Compact Disc"], ["vinyl", "Vinyl LP"], ["cassette", "Cassette"], ["eightTrack", "8-Track Cartridge"], ["auto", "Auto (from Metadata)"]]
                                 MenuItem {
                                     required property var modelData
                                     text: modelData[1]; checkable: true

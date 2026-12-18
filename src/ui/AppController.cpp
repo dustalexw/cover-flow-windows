@@ -11,6 +11,8 @@
 #include "core/Paths.h"
 #include "core/TagWriter.h"
 
+#include <QDateTime>
+#include <QRegularExpression>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -40,8 +42,27 @@ AppController::AppController(LibraryStore *library, PlaybackEngine *engine, Play
     connect(player, &Player::positionChanged, this, observe);
     connect(player, &Player::stateChanged, this, observe);
     connect(player, &Player::seeked, m_lastfm, &LastFmScrobbler::seek);
-    connect(player, &Player::currentChanged, this, [this] { applyAnalog(); emit mediaChanged(); });
-    connect(player, &Player::stateChanged, this, &AppController::applyAnalog);
+    loadAnalogSettings();
+    connect(player, &Player::currentChanged, this, [this] {
+        // A CD changing track on the same disc: the laser seeks.
+        const QString track = m_player->currentTrackIdString();
+        if (m_player->isPlaying() && playingMedia() == "cd" && m_cdLoadedAlbum == m_player->currentAlbumIdString()
+            && !m_lastTrackForSeek.isEmpty() && track != m_lastTrackForSeek) ++m_cdSeeks;
+        m_lastTrackForSeek = track;
+        applyAnalog();
+        emit mediaChanged();
+    });
+    connect(player, &Player::stateChanged, this, &AppController::onPlayStateForMedia);
+    connect(player, &Player::positionChanged, this, [this] {
+        // Side B, the next 8-track program, and the inner groove follow the album's progress.
+        const QString media = playingMedia();
+        if (media != "vinyl" && media != "cassette" && media != "eightTrack") return;
+        const double side = std::round(albumProgress() * 20) / 20;
+        if (side != m_lastSidePosition) { m_lastSidePosition = side; applyAnalog(); }
+    });
+    connect(player, &Player::seeked, this, [this] {
+        if (m_player->isPlaying() && playingMedia() == "cd") { ++m_cdSeeks; applyAnalog(); }
+    });
     connect(library, &LibraryStore::changed, this, &AppController::applyAnalog);
     applyAnalog();
     applyMediaOptions();
@@ -750,6 +771,7 @@ void AppController::setSetting(const QString &key, const QVariant &value) {
     m_settings.setValue(key, value);
     if (key.startsWith("analog.") || key.startsWith("coverFlip.") || key.startsWith("coverFlow.")) {
         ++m_mediaRevision;
+        if (key.startsWith("analog.")) loadAnalogSettings();
         applyAnalog();
         emit mediaChanged();
     }
@@ -775,30 +797,220 @@ QString AppController::mediaFor(const QString &albumId) const {
     QString chosen = albumMediaOverride(albumId);
     if (chosen.isEmpty()) chosen = m_settings.value("analog.media", "cd").toString();
     if (chosen == "auto") return a ? AlbumModel::automaticMedia(a->year, a->genre) : QStringLiteral("cd");
-    return chosen == "vinyl" || chosen == "cassette" ? chosen : QStringLiteral("cd");
+    return chosen == "vinyl" || chosen == "cassette" || chosen == "eightTrack" ? chosen : QStringLiteral("cd");
 }
 
-void AppController::applyAnalog() {
+void AppController::loadAnalogSettings() {
+    AnalogFX::Settings d, &s = m_analogSettings;
+    s = d;
     auto number = [&](const char *key, double fallback) {
         bool ok = false;
         const double v = m_settings.value(key, fallback).toDouble(&ok);
-        return float(std::clamp(ok && std::isfinite(v) ? v : fallback, 0.0, 1.0));
+        return ok && std::isfinite(v) ? v : fallback;
     };
     auto flag = [&](const char *key, bool fallback) {
         const QVariant v = m_settings.value(key, fallback);
         return v.typeId() == QMetaType::QString ? v.toString() == "true" : v.toBool();
     };
-    AnalogFX::Parameters p;
-    const QString tape = m_settings.value("analog.cassette.tapeType", "typeI").toString();
-    p.tapeType = tape == "typeII" ? AnalogFX::TapeType::TypeII : tape == "typeIV" ? AnalogFX::TapeType::TypeIV : AnalogFX::TapeType::TypeI;
-    p.rotationSeconds = m_settings.value("analog.vinyl.speed", "33").toString() == "45" ? 60.0 / 45 : 1.8;
-    p.fadeSeconds = std::clamp(m_settings.value("analog.fadeSeconds", 0.5).toDouble(), 0.02, 3.0);
-    p.noiseOn = m_player->isPlaying() || !flag("analog.autoMute", true);
-    if (flag("analog.fx.enabled", true) && m_player->hasTrack()) {
-        const QString media = mediaFor(m_player->currentAlbumIdString());
-        if (media == "vinyl") { p.surfaceNoise = number("analog.vinyl.surfaceNoise", 0.25); p.dust = number("analog.vinyl.dust", 0.15); }
-        if (media == "cassette") { p.hiss = number("analog.cassette.hiss", 0.20); p.wowFlutter = number("analog.cassette.wowFlutter", 0.10); p.tapeColor = 1; }
+    auto text = [&](const char *key, const char *fallback) { return m_settings.value(key, fallback).toString(); };
+    s.enabled = flag("analog.fx.enabled", true);
+    s.surfaceNoise = number("analog.vinyl.surfaceNoise", d.surfaceNoise);
+    s.dust = number("analog.vinyl.dust", d.dust);
+    s.speed = text("analog.vinyl.speed", "33").toStdString();
+    s.hiss = number("analog.cassette.hiss", d.hiss);
+    const QString tape = text("analog.cassette.tapeType", "typeI");
+    s.tapeType = tape == "typeII" ? AnalogFX::TapeType::TypeII : tape == "typeIV" ? AnalogFX::TapeType::TypeIV : AnalogFX::TapeType::TypeI;
+    s.wowFlutter = number("analog.cassette.wowFlutter", d.wowFlutter);
+    s.autoMute = flag("analog.autoMute", true);
+    s.fadeSeconds = number("analog.fadeSeconds", d.fadeSeconds);
+    s.rumble = number("analog.vinyl.rumble", d.rumble);
+    s.crackle = number("analog.vinyl.crackle", d.crackle);
+    s.warp = number("analog.vinyl.warp", d.warp);
+    s.grooveWear = number("analog.vinyl.grooveWear", d.grooveWear);
+    s.stereoWidth = number("analog.vinyl.stereoWidth", d.stereoWidth);
+    const QString cart = text("analog.vinyl.cartridge", "movingMagnet");
+    s.cartridge = cart == "movingCoil" ? AnalogFX::Cartridge::MovingCoil : cart == "ceramic" ? AnalogFX::Cartridge::Ceramic : AnalogFX::Cartridge::MovingMagnet;
+    s.needleDrop = flag("analog.vinyl.needleDrop", true);
+    s.flutter = number("analog.cassette.flutter", d.flutter);
+    s.saturation = number("analog.cassette.saturation", d.saturation);
+    s.dropouts = number("analog.cassette.dropouts", d.dropouts);
+    s.azimuth = number("analog.cassette.azimuth", d.azimuth);
+    s.tapeAge = number("analog.cassette.tapeAge", d.tapeAge);
+    s.printThrough = number("analog.cassette.printThrough", d.printThrough);
+    const QString nr = text("analog.cassette.noiseReduction", "off");
+    s.noiseReduction = nr == "dolbyB" ? AnalogFX::NoiseReduction::DolbyB : nr == "dolbyC" ? AnalogFX::NoiseReduction::DolbyC : AnalogFX::NoiseReduction::Off;
+    s.hum = number("analog.hum", d.hum);
+    s.humFrequency = text("analog.humFrequency", "60") == "50" ? 50 : 60;
+    s.intensity = number("analog.intensity", d.intensity);
+    s.autoSpeed = flag("analog.vinyl.autoSpeed", true);
+    s.pitch = number("analog.pitch", 0);
+    s.pitchRange = number("analog.pitchRange", 8) / 100;
+    s.motor = flag("analog.motor", true);
+    s.motorSeconds = number("analog.motorSeconds", d.motorSeconds);
+    s.innerGroove = number("analog.vinyl.innerGroove", d.innerGroove);
+    s.runout = flag("analog.vinyl.runout", true);
+    s.transportNoise = number("analog.cassette.transportNoise", d.transportNoise);
+    s.autoReverse = flag("analog.cassette.autoReverse", true);
+    s.eightHiss = number("analog.eight.hiss", d.eightHiss);
+    s.eightWow = number("analog.eight.wowFlutter", d.eightWow);
+    s.crosstalk = number("analog.eight.crosstalk", d.crosstalk);
+    s.trackWander = number("analog.eight.trackWander", d.trackWander);
+    s.squeal = number("analog.eight.squeal", d.squeal);
+    s.programChange = flag("analog.eight.programChange", true);
+    s.cdEnabled = flag("analog.cd.enabled", true);
+    s.cdDrive = number("analog.cd.drive", d.cdDrive);
+    s.cdScratches = number("analog.cd.scratches", d.cdScratches);
+    s.cdAntiSkip = flag("analog.cd.antiSkip", false);
+    const QString conv = text("analog.cd.converter", "modern");
+    s.cdConverter = conv == "early" ? AnalogFX::CDConverter::Early : conv == "philips14" ? AnalogFX::CDConverter::Philips14 : AnalogFX::CDConverter::Modern;
+    s.cdMegaBass = flag("analog.cd.megaBass", false);
+    s.cdPreEmphasis = flag("analog.cd.preEmphasis", false);
+    s.cdMechanics = flag("analog.cd.mechanics", true);
+}
+
+QString AppController::recordSpeed(const QString &albumId) const {
+    const Album *a = m_library->album(QUuid::fromString(albumId));
+    if (!a) return QStringLiteral("33");
+    if (a->genre) {
+        static const QRegularExpression split(QStringLiteral("[^\\p{L}\\p{N}]+"));
+        const QStringList words = a->genre->toLower().split(split, Qt::SkipEmptyParts);
+        for (const char *w : {"78", "78rpm", "shellac"}) if (words.contains(QLatin1String(w))) return QStringLiteral("78");
+        for (const char *w : {"45", "45rpm", "single", "7inch"}) if (words.contains(QLatin1String(w))) return QStringLiteral("45");
     }
+    return !a->trackIDs.isEmpty() && a->trackIDs.size() <= 4 ? QStringLiteral("45") : QStringLiteral("33");
+}
+
+double AppController::transportRate() const { return m_engine->analog().transportRate; }
+
+static const std::vector<AnalogFX::Preset> &presetsFor(const QString &kind) {
+    return kind == "vinyl" ? AnalogFX::vinylConditions() : kind == "cassette" ? AnalogFX::cassetteConditions() : AnalogFX::cdConditions();
+}
+
+QVariantList AppController::analogPresets(const QString &kind) const {
+    QVariantList out;
+    for (const auto &p : presetsFor(kind)) out << QVariantMap{{"id", QString::fromLatin1(p.id)}, {"label", QString::fromUtf8(p.label)}};
+    return out;
+}
+
+QString AppController::matchingAnalogPreset(const QString &kind) const {
+    for (const auto &p : presetsFor(kind)) {
+        bool all = true;
+        for (const auto &[key, value] : p.values) {
+            const AnalogFX::Settings d;
+            bool ok = false;
+            const double v = m_settings.value(key).toDouble(&ok);
+            const double current = ok ? v : -1;
+            // A missing key reads as its default: find it by matching the default preset.
+            const bool missing = !m_settings.contains(key);
+            if (missing ? std::string(p.id) != (kind == "vinyl" ? "good" : kind == "cassette" ? "played" : "pristine")
+                        : std::abs(current - value) >= 0.005) { all = false; break; }
+        }
+        if (all) return QString::fromLatin1(p.id);
+    }
+    return {};
+}
+
+void AppController::applyAnalogPreset(const QString &kind, const QString &id) {
+    for (const auto &p : presetsFor(kind)) {
+        if (id != QLatin1String(p.id)) continue;
+        for (const auto &[key, value] : p.values) m_settings.setValue(key, value);
+        setSetting(QString::fromLatin1(p.values.front().first), p.values.front().second);   // reload and notify once
+    }
+}
+
+int AppController::currentProgram() const {
+    return m_player->hasTrack() ? std::clamp(int(albumProgress() * 4) + 1, 1, 4) : 0;
+}
+
+void AppController::nextProgram() {
+    if (playingMedia() != "eightTrack") return;
+    const auto id = m_player->currentTrackID();
+    const Album *a = id ? m_library->albumOfTrack(*id) : nullptr;
+    if (!a) return;
+    const auto tracks = m_library->tracksOf(*a);
+    double total = 0;
+    for (const Track *t : tracks) total += t->duration;
+    if (total <= 0 || tracks.isEmpty()) return;
+    const int next = currentProgram() % 4 + 1;
+    const double target = total * (next - 1) / 4;
+    double running = 0;
+    int index = 0;
+    while (index < tracks.size() - 1 && running + tracks[index]->duration <= target) running += tracks[index++]->duration;
+    m_programSeekUntil = QDateTime::currentMSecsSinceEpoch() + 1500;
+    ++m_programChanges;
+    m_lastProgram = next;
+    applyAnalog();
+    const double seconds = std::max(0.0, target - running);
+    if (tracks[index]->id == *id) {
+        m_player->seek(seconds);
+    } else if (const int q = int(m_player->queue().indexOf(tracks[index]->id)); q >= 0) {
+        m_player->jumpTo(q);
+        QTimer::singleShot(150, this, [this, seconds] { m_player->seek(seconds); });
+    }
+}
+
+void AppController::beginScratch(bool tape) {
+    if (m_scratching || !m_player->hasTrack()) return;
+    m_scratching = true;
+    applyAnalog();
+    m_engine->beginScratch(tape);
+}
+
+void AppController::scratchTo(double offsetSeconds) { if (m_scratching) m_engine->scratchTo(offsetSeconds); }
+
+void AppController::endScratch() {
+    if (!m_scratching) return;
+    m_scratching = false;
+    m_engine->endScratch();
+    applyAnalog();
+}
+
+void AppController::onPlayStateForMedia() {
+    const bool playing = m_player->isPlaying();
+    if (playing && !m_wasPlaying && !m_scratching) {
+        const QString media = playingMedia();
+        const QString album = m_player->currentAlbumIdString();
+        if (media == "cd") {
+            // The disc goes in (a new one) and spins up; a player paused briefly keeps the
+            // disc turning, so only after a while does it spin up again.
+            const bool newDisc = album != m_cdLoadedAlbum;
+            if (newDisc) { m_cdLoadedAlbum = album; ++m_cdTrayLoads; }
+            if (newDisc || QDateTime::currentMSecsSinceEpoch() - m_cdPausedAt > 15000) ++m_cdSpinUps;
+        }
+        const auto &s = m_analogSettings;
+        if (s.enabled && s.motor && (media == "vinyl" || media == "cassette" || media == "eightTrack"))
+            m_engine->spinUp(media == "vinyl" ? std::clamp(s.motorSeconds, 0.1, 4.0) : std::min(0.35, s.motorSeconds * 0.3));
+    }
+    if (!playing && m_wasPlaying) m_cdPausedAt = QDateTime::currentMSecsSinceEpoch();
+    m_wasPlaying = playing;
+    applyAnalog();
+}
+
+void AppController::applyAnalog() {
+    const QString album = m_player->hasTrack() ? m_player->currentAlbumIdString() : QString();
+    const QString media = album.isEmpty() ? QStringLiteral("cd") : mediaFor(album);
+    const auto kind = AnalogFX::mediaFromString(media.toStdString());
+    const double progress = album.isEmpty() ? 0 : albumProgress();
+    const bool playing = m_player->isPlaying();
+    // Turning from side A to side B while playing a cassette: auto-reverse.
+    const bool sideB = progress >= 0.5;
+    if (!album.isEmpty() && album == m_lastSideAlbum && sideB && !m_lastSideB && playing && media == "cassette") ++m_sideFlips;
+    m_lastSideAlbum = album; m_lastSideB = sideB;
+    // An 8-track reaching the next quarter of the album changes program.
+    const int program = album.isEmpty() ? 0 : std::clamp(int(progress * 4) + 1, 1, 4);
+    if (!album.isEmpty() && album == m_lastProgramAlbum && program != m_lastProgram && playing && media == "eightTrack"
+        && QDateTime::currentMSecsSinceEpoch() > m_programSeekUntil) ++m_programChanges;
+    m_lastProgramAlbum = album; m_lastProgram = program;
+
+    AnalogFX::Context c;
+    c.playing = playing;
+    c.scratching = m_scratching;
+    c.recordSpeed = m_analogSettings.autoSpeed && !album.isEmpty() ? recordSpeed(album).toStdString() : std::string();
+    c.sidePosition = std::round(progress * 20) / 20;
+    c.sideFlips = m_sideFlips; c.programChanges = m_programChanges;
+    c.cdSpinUps = m_cdSpinUps; c.cdTrayLoads = m_cdTrayLoads; c.cdSeeks = m_cdSeeks;
+    AnalogFX::Parameters p = AnalogFX::make(m_analogSettings, kind, c);
+    if (album.isEmpty()) { p = AnalogFX::Parameters(); p.fadeSeconds = std::clamp(m_analogSettings.fadeSeconds, 0.02, 3.0); }
     m_engine->setAnalog(p);
 }
 

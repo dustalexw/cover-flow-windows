@@ -60,6 +60,80 @@ private slots:
         QVERIFY(AnalogFX::DSP::wowDepth(1) <= 0.0015 + 1e-9);      // up to 0.15 %
         QVERIFY(AnalogFX::DSP::flutterDepth(1) <= 0.0008 + 1e-9);   // up to 0.08 %
     }
+    void makesParametersPerMedia() {
+        AnalogFX::Settings s;
+        AnalogFX::Context c;
+        c.playing = true;
+        auto vinyl = AnalogFX::make(s, AnalogFX::Media::Vinyl, c);
+        QVERIFY(vinyl.vinylColor == 1 && vinyl.surfaceNoise > 0 && vinyl.hiss == 0 && vinyl.noiseOn);
+        auto eight = AnalogFX::make(s, AnalogFX::Media::EightTrack, c);
+        QVERIFY(eight.tapeColor == 1 && eight.crosstalk > 0 && eight.trackWander > 0 && eight.tapeAge >= 0.35f);
+        auto cd = AnalogFX::make(s, AnalogFX::Media::CD, c);
+        QVERIFY(cd.cdColor == 1 && cd.cdScratches == 0 && cd.surfaceNoise == 0);
+        s.enabled = false;
+        QVERIFY(!AnalogFX::make(s, AnalogFX::Media::Vinyl, c).active());
+        // A 45 on a turntable set to 33⅓ plays slow; the pitch fader is clamped to its range.
+        s.enabled = true; s.speed = "33";
+        c.recordSpeed = "45";
+        QVERIFY(std::abs(AnalogFX::make(s, AnalogFX::Media::Vinyl, c).transportRate - (100.0 / 3) / 45) < 1e-9);
+        s.pitch = 0.5; c.recordSpeed = "33";
+        QVERIFY(std::abs(AnalogFX::make(s, AnalogFX::Media::Cassette, c).transportRate - 1.08) < 1e-9);
+        QCOMPARE(AnalogFX::make(s, AnalogFX::Media::CD, c).transportRate, 1.0);
+        // A 78 is shellac.
+        c.recordSpeed = "78";
+        QVERIFY(AnalogFX::make(s, AnalogFX::Media::Vinyl, c).shellac);
+    }
+    void programChangeDropsTheMusicOut() {
+        AnalogFX::DSP dsp(48000);
+        AnalogFX::Settings s;
+        AnalogFX::Context c; c.playing = true;
+        dsp.apply(AnalogFX::make(s, AnalogFX::Media::EightTrack, c));
+        std::vector<float> buf(4800 * 2, 0.5f);
+        dsp.process(buf.data(), 4800);
+        c.programChanges = 1;
+        dsp.apply(AnalogFX::make(s, AnalogFX::Media::EightTrack, c));
+        std::fill(buf.begin(), buf.end(), 0.5f);
+        dsp.process(buf.data(), 4800);
+        // 50–100 ms in, the head is moving and the music is gone (only the clunk's tail).
+        double sum = 0;
+        for (int i = 2400; i < 4800; ++i) sum += std::abs(buf[2 * i]);
+        QVERIFY2(sum / 2400 < 0.05, qPrintable(QString::number(sum / 2400)));
+    }
+    void scratchingPlaysTheHand() {
+        // A held, still record is silent; pulled back it plays the past.
+        AnalogFX::DSP dsp(48000);
+        AnalogFX::Parameters p; p.noiseOn = true;
+        dsp.apply(p);
+        std::vector<float> buf(48000 * 2);
+        for (int i = 0; i < 48000; ++i) buf[2 * i] = buf[2 * i + 1] = 0.5f * float(std::sin(2 * std::numbers::pi * 440 * i / 48000.0));
+        dsp.process(buf.data(), 48000);
+        dsp.setScratch({true, 0, false, 0});
+        std::vector<float> held(9600 * 2, 0.f);
+        dsp.process(held.data(), 9600);
+        QVERIFY2(rms(held, 2 * 4800) < 0.01, qPrintable(QString::number(rms(held, 2 * 4800))));
+        dsp.setScratch({true, -0.5, false, 0});
+        std::fill(held.begin(), held.end(), 0.f);
+        dsp.process(held.data(), 9600);
+        QVERIFY2(rms(held) > 0.02, qPrintable(QString::number(rms(held))));
+        dsp.setScratch({});
+        QVERIFY(!dsp.scratchActive());
+    }
+    void scratchedCDSkips() {
+        AnalogFX::DSP dsp(48000);
+        AnalogFX::Settings s; s.cdScratches = 2; s.intensity = 3; s.cdDrive = 0;
+        AnalogFX::Context c; c.playing = true;
+        dsp.apply(AnalogFX::make(s, AnalogFX::Media::CD, c));
+        // A rising ramp: any stutter or held sample shows up as a step back or a flat run.
+        std::vector<float> buf(48000 * 2 * 10);
+        for (int i = 0; i < 480000; ++i) buf[2 * i] = buf[2 * i + 1] = float(i % 48000) / 48000.f * 0.5f;
+        dsp.process(buf.data(), 480000);
+        int errors = 0;
+        for (int i = 48000; i < 480000; ++i) {
+            const float d = buf[2 * i] - buf[2 * (i - 1)];
+            if ((d < -0.001f && i % 48000 != 0) || d == 0) ++errors;
+        }
+        QVERIFY2(errors > 100, qPrintable(QString::number(errors)));
+    }
     void picksMediaAutomatically() {
         QCOMPARE(::automaticMedia(1975, std::nullopt), QString("vinyl"));
         QCOMPARE(::automaticMedia(1986, std::nullopt), QString("cassette"));
@@ -67,6 +141,7 @@ private slots:
         QCOMPARE(::automaticMedia(std::nullopt, std::nullopt), QString("cd"));
         QCOMPARE(::automaticMedia(2010, QString("Rock / Vinyl")), QString("vinyl"));
         QCOMPARE(::automaticMedia(1970, QString("Mixtape")), QString("cassette"));
+        QCOMPARE(::automaticMedia(1972, QString("Rock; 8-Track")), QString("eightTrack"));
     }
     void visualizerHearsATone() {
         VisualizerSignal sig;

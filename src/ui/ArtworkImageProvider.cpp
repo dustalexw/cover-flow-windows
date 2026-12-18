@@ -41,7 +41,7 @@ QQuickImageResponse *ArtworkImageProvider::requestImageResponse(const QString &i
 }
 
 QImage ArtworkImageProvider::load(const QString &id, const QSize &requestedSize) {
-    static const QStringList routes = {"back", "disc", "booklet", "vinyl", "sheen", "cassette", "reel"};
+    static const QStringList routes = {"back", "disc", "booklet", "vinyl", "sheen", "cassette", "reel", "eight"};
     const QString first = id.section('/', 0, 0);
     const bool media = routes.contains(first);
     const QUuid albumID = QUuid::fromString(media ? id.section('/', 1, 1) : first);
@@ -110,6 +110,7 @@ QImage ArtworkImageProvider::render(const QString &id, int pixels, const Entry &
     }
     if (route == "sheen") return MediaArt::vinylSheen(std::min(pixels, 1100));
     if (route == "cassette") return MediaArt::cassetteShell(front(360), e.title, e.artist, parts.value(3, "smoked"), std::min(pixels, 1100));
+    if (route == "eight") return MediaArt::eightTrack(front(360), e.title, e.artist, parts.value(3).toInt(), std::min(pixels, 1100));
     if (route == "reel") return MediaArt::tapeReel(parts.value(1).toDouble() / 100.0, std::min(pixels, 360));
     return {};
 }

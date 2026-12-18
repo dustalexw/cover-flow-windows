@@ -252,7 +252,7 @@ ApplicationWindow {
             }
             ToolButton {
                 id: mediaSelector
-                readonly property var labels: ({ cd: "CD", vinyl: "Vinyl", cassette: "Cassette", auto: "Auto" })
+                readonly property var labels: ({ cd: "CD", vinyl: "Vinyl", cassette: "Cassette", eightTrack: "8-Track", auto: "Auto" })
                 readonly property string current: { app.mediaRevision; return app.setting("analog.media", "cd") }
                 text: labels[current] || "CD"
                 font.pixelSize: 12
@@ -262,7 +262,7 @@ ApplicationWindow {
                 Menu {
                     id: mediaMenu
                     Repeater {
-                        model: [["cd", "Compact Disc"], ["vinyl", "Vinyl LP"], ["cassette", "Cassette"], ["auto", "Auto (from Metadata)"]]
+                        model: [["cd", "Compact Disc"], ["vinyl", "Vinyl LP"], ["cassette", "Cassette"], ["eightTrack", "8-Track Cartridge"], ["auto", "Auto (from Metadata)"]]
                         MenuItem {
                             required property var modelData
                             text: modelData[1]; checkable: true

@@ -814,6 +814,9 @@ QString automaticMedia(std::optional<int> year, const std::optional<QString> &ge
             for (const char *w : list) if (words.contains(QLatin1String(w))) return true;
             return false;
         };
+        const QString lower = genre->toLower();
+        if (lower.contains("8-track") || lower.contains("8 track") || lower.contains("eight-track") || lower.contains("eight track")
+            || any({"8track", "eighttrack", "stereo8"})) return "eightTrack";
         if (any({"vinyl", "lp", "lps", "45", "78", "record", "records"})) return "vinyl";
         if (any({"cassette", "cassettes", "tape", "tapes", "mixtape", "k7"})) return "cassette";
         if (any({"cd", "cds"})) return "cd";

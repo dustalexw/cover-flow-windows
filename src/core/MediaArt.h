@@ -20,6 +20,10 @@ QImage vinylSheen(int size);
 QImage cassetteShell(const QImage &cover, const QString &title, const QString &artist, const QString &shell, int width);
 // A wound tape pack seen through the window, with a spoked hub; `fill` 0…1.
 QImage tapeReel(double fill, int size);
+// EightTrackCartridge: the black shell with grip ribs, the album on its label, the four
+// programs (`program` lit, 0 for none) and the open end with tape, pad and pinch roller.
+// Laid flat, `width` wide and 0.77 of that tall.
+QImage eightTrack(const QImage &cover, const QString &title, const QString &artist, int program, int width);
 // Printed back cover with the track list for albums without a scanned back.
 QImage printedBack(const QColor &base, const QString &title, const QString &artist, const QStringList &tracks, int size);
 }

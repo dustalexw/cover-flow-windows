@@ -278,4 +278,118 @@ QImage printedBack(const QColor &base, const QString &title, const QString &arti
     }
     return img;
 }
+
+QImage eightTrack(const QImage &cover, const QString &title, const QString &artist, int program, int width) {
+    const int height = int(width * 0.77);
+    QImage img = blank(width, height);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::TextAntialiasing);
+    const double w = width, h = height;
+    // The moulded shell with a soft sheen.
+    const QRectF body(1, 1, w - 2, h - 2);
+    QLinearGradient g(0, 0, w, h);
+    g.setColorAt(0, QColor::fromRgbF(0.2, 0.2, 0.2));
+    g.setColorAt(0.5, QColor::fromRgbF(0.09, 0.09, 0.09));
+    g.setColorAt(1, QColor::fromRgbF(0.06, 0.06, 0.06));
+    p.setPen(Qt::NoPen);
+    p.setBrush(g);
+    p.drawRoundedRect(body, w * 0.035, w * 0.035);
+    QLinearGradient rim(0, 0, 0, h);
+    rim.setColorAt(0, QColor(255, 255, 255, 56));
+    rim.setColorAt(1, QColor(255, 255, 255, 8));
+    p.setPen(QPen(QBrush(rim), std::max(0.6, w * 0.004)));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(body.adjusted(1, 1, -1, -1), w * 0.035, w * 0.035);
+    // Grip ribs along the top and bottom edges.
+    p.setPen(Qt::NoPen);
+    for (int i = 0; i < 14; ++i) {
+        const double x = w * (0.07 + i * 0.05);
+        p.fillRect(QRectF(x, h * 0.012, std::max(0.5, w * 0.006), h * 0.035), QColor(255, 255, 255, 18));
+        p.fillRect(QRectF(x, h * 0.953, std::max(0.5, w * 0.006), h * 0.035), QColor(255, 255, 255, 13));
+    }
+    // The paper label: cover art above, a cream strip with the title, artist and programs.
+    const QRectF label(w * 0.045, h * 0.07, w * 0.8, h * 0.86);
+    const QRectF artRect(label.x(), label.y(), label.width(), label.height() * 0.72);
+    QPainterPath clip;
+    clip.addRoundedRect(label, w * 0.008, w * 0.008);
+    p.save();
+    p.setClipPath(clip);
+    p.fillRect(label, QColor::fromRgbF(0.95, 0.92, 0.84));
+    if (!cover.isNull()) {
+        const QImage scaled = cover.scaled(artRect.size().toSize(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        p.drawImage(artRect, scaled, QRectF((scaled.width() - artRect.width()) / 2, (scaled.height() - artRect.height()) / 2, artRect.width(), artRect.height()));
+    } else {
+        p.fillRect(artRect, QColor(70, 60, 55));
+    }
+    p.restore();
+    p.setPen(QPen(QColor(0, 0, 0, 90), 0.8));
+    p.drawPath(clip);
+    const QRectF strip(label.x() + w * 0.025, artRect.bottom(), label.width() - w * 0.05, label.bottom() - artRect.bottom());
+    QFont serif("Georgia");
+    serif.setPixelSize(std::max(6, int(w * 0.04)));
+    serif.setBold(true);
+    QFont sans("Segoe UI");
+    sans.setPixelSize(std::max(5, int(w * 0.03)));
+    sans.setWeight(QFont::Medium);
+    const double programsWidth = w * 0.2;
+    p.setPen(QColor::fromRgbF(0.12, 0.12, 0.12));
+    p.setFont(serif);
+    const QRectF titleRect(strip.x(), strip.y() + strip.height() * 0.1, strip.width() - programsWidth, strip.height() * 0.48);
+    p.drawText(titleRect, Qt::AlignLeft | Qt::AlignBottom | Qt::TextSingleLine, p.fontMetrics().elidedText(title, Qt::ElideRight, int(titleRect.width())));
+    p.setFont(sans);
+    const QRectF artistRect(strip.x(), titleRect.bottom(), titleRect.width(), strip.height() * 0.38);
+    p.drawText(artistRect, Qt::AlignLeft | Qt::AlignTop | Qt::TextSingleLine, p.fontMetrics().elidedText(artist, Qt::ElideRight, int(artistRect.width())));
+    // PROGRAM 1 2 3 4, the playing one lit.
+    const QColor ink = QColor::fromRgbF(0.55, 0.12, 0.08);
+    QFont heavy("Segoe UI");
+    heavy.setPixelSize(std::max(4, int(w * 0.018)));
+    heavy.setWeight(QFont::Black);
+    p.setFont(heavy);
+    p.setPen(ink);
+    const QRectF programs(strip.right() - programsWidth, strip.y() + strip.height() * 0.12, programsWidth, strip.height() * 0.3);
+    p.drawText(programs, Qt::AlignHCenter | Qt::AlignBottom, "PROGRAM");
+    heavy.setPixelSize(std::max(5, int(w * 0.03)));
+    p.setFont(heavy);
+    const double cell = programsWidth / 4.4;
+    for (int n = 1; n <= 4; ++n) {
+        const QRectF r(programs.x() + programsWidth * 0.06 + (n - 1) * cell * 1.05, programs.bottom() + strip.height() * 0.04, cell, strip.height() * 0.4);
+        if (n == program) {
+            p.setBrush(ink);
+            p.setPen(Qt::NoPen);
+            p.drawRoundedRect(r.adjusted(cell * 0.05, 0, -cell * 0.05, 0), cell * 0.2, cell * 0.2);
+            p.setPen(QColor::fromRgbF(0.95, 0.92, 0.84));
+        } else {
+            p.setPen(ink);
+        }
+        p.drawText(r, Qt::AlignCenter, QString::number(n));
+    }
+    // The open end: brown tape past the window, the foam pressure pad, the pinch roller.
+    const QRectF end(w * 0.875, h * 0.1, w * 0.09, h * 0.8);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor::fromRgbF(0.03, 0.03, 0.03));
+    p.drawRoundedRect(end, w * 0.008, w * 0.008);
+    QLinearGradient tapeG(end.x() + end.width() * 0.22, 0, end.x() + end.width() * 0.44, 0);
+    tapeG.setColorAt(0, QColor::fromRgbF(0.32, 0.2, 0.11));
+    tapeG.setColorAt(0.5, QColor::fromRgbF(0.45, 0.29, 0.16));
+    tapeG.setColorAt(1, QColor::fromRgbF(0.3, 0.19, 0.1));
+    p.fillRect(QRectF(end.x() + end.width() * 0.22, end.y() + end.height() * 0.04, end.width() * 0.22, end.height() * 0.92), tapeG);
+    // The pad: grey foam on a bronze spring.
+    const QRectF pad(end.x() + end.width() * 0.48, end.y() + end.height() * 0.18, end.width() * 0.32, end.height() * 0.3);
+    p.fillRect(QRectF(pad.right(), pad.y() + pad.height() * 0.15, end.width() * 0.08, pad.height() * 0.7), QColor(170, 130, 70));
+    p.setBrush(QColor(110, 110, 105));
+    p.drawRoundedRect(pad, w * 0.004, w * 0.004);
+    // The rubber pinch roller.
+    const QPointF hub(end.center().x() + end.width() * 0.08, end.y() + end.height() * 0.78);
+    const double rr = end.width() * 0.3;
+    QRadialGradient roller(hub, rr);
+    roller.setColorAt(0, QColor(60, 60, 60));
+    roller.setColorAt(0.8, QColor(22, 22, 22));
+    roller.setColorAt(1, QColor(8, 8, 8));
+    p.setBrush(roller);
+    p.drawEllipse(hub, rr, rr);
+    p.setBrush(QColor(150, 150, 150));
+    p.drawEllipse(hub, rr * 0.22, rr * 0.22);
+    return img;
+}
 }

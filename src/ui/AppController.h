@@ -1,4 +1,5 @@
 #pragma once
+#include "audio/AnalogFX.h"
 #include "core/Lyrics.h"
 #include "core/MusicLookupClient.h"
 #include "core/LastFm.h"
@@ -200,6 +201,23 @@ public:
     // How far through the playing album playback is (0…1), for the cassette reels.
     Q_INVOKABLE double albumProgress() const;
     QString playingMedia() const { return m_player->hasTrack() ? mediaFor(m_player->currentAlbumIdString()) : QString(); }
+    // The speed a record was cut at ("33", "45", "78"): a genre naming 78s or singles, a
+    // short record at 45, else an LP.
+    Q_INVOKABLE QString recordSpeed(const QString &albumId) const;
+    // How fast playback runs now (the turntable against the record, the pitch fader).
+    Q_INVOKABLE double transportRate() const;
+    // Condition presets for "vinyl", "cassette" or "cd": [{id, label}], and the one the
+    // sliders match ("" when custom).
+    Q_INVOKABLE QVariantList analogPresets(const QString &kind) const;
+    Q_INVOKABLE QString matchingAnalogPreset(const QString &kind) const;
+    Q_INVOKABLE void applyAnalogPreset(const QString &kind, const QString &id);
+    // 8-track: the program (1–4) playing, and the Program button (on to the next one).
+    Q_INVOKABLE int currentProgram() const;
+    Q_INVOKABLE void nextProgram();
+    // Scratching: the hand lands on the playing record (or tape), turns it, lets go.
+    Q_INVOKABLE void beginScratch(bool tape = false);
+    Q_INVOKABLE void scratchTo(double offsetSeconds);
+    Q_INVOKABLE void endScratch();
 
 signals:
     void settingsChanged();
@@ -221,6 +239,8 @@ private:
     void runFileJob(std::function<QString()> job);
     void embedArtwork(const QUuid &albumID, const QByteArray &data);
     void applyAnalog();
+    void loadAnalogSettings();
+    void onPlayStateForMedia();
     void applyMediaOptions();
     void revealFolder(const QString &path);
     void syncImages();
@@ -237,6 +257,14 @@ private:
     class QThreadPool *m_filePool = nullptr;
     LastFmScrobbler *m_lastfm = nullptr;
     int m_mediaRevision = 0;
+    AnalogFX::Settings m_analogSettings;
+    bool m_wasPlaying = false, m_scratching = false;
+    QString m_cdLoadedAlbum, m_lastSideAlbum, m_lastProgramAlbum, m_lastTrackForSeek;
+    bool m_lastSideB = false;
+    int m_lastProgram = 0;
+    qint64 m_cdPausedAt = 0, m_programSeekUntil = 0;
+    int m_sideFlips = 0, m_programChanges = 0, m_cdSpinUps = 0, m_cdTrayLoads = 0, m_cdSeeks = 0;
+    double m_lastSidePosition = -1;
     bool m_generatingDemo = false;
 
     QString m_importStatus;

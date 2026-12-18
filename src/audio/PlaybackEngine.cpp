@@ -131,7 +131,19 @@ public:
         return n;
     }
 
-    void setAnalog(const AnalogFX::Parameters &p) { std::lock_guard lock(m_mutex); m_fx.apply(p); }
+    void setAnalog(const AnalogFX::Parameters &p) {
+        std::lock_guard lock(m_mutex);
+        m_fx.apply(p);
+        m_speed = std::clamp(std::isfinite(p.transportRate) ? p.transportRate : 1.0, 0.25, 4.0);
+    }
+    void spinUp(double seconds) { std::lock_guard lock(m_mutex); m_ramp = 0; m_rampSeconds = seconds; }
+    void setHeld(bool held) { std::lock_guard lock(m_mutex); m_held = held; m_cv.notify_all(); }
+    void setScratch(const AnalogFX::ScratchControl &c) {
+        std::lock_guard lock(m_mutex);
+        m_fx.setScratch(c, int(m_buffer.size() / FrameBytes));
+    }
+    // Seconds of music decoded past the play head (how far a held record can be pushed).
+    double aheadSeconds() const { std::lock_guard lock(m_mutex); return double(m_buffer.size() / FrameBytes) / m_rate; }
 
     bool isSequential() const override { return true; }
     qint64 bytesAvailable() const override { return 1 << 20; } // never signal EOF to the sink
@@ -143,14 +155,40 @@ protected:
         const int outFrameBytes = m_int16 ? Decoder::Channels * 2 : FrameBytes;
         qint64 frames = maxlen / outFrameBytes;
         const qint64 available = qint64(m_buffer.size()) / FrameBytes;
-        const qint64 take = std::min(frames, available);
-        const qint64 silent = frames - take;
-        // Music, then silence for an underrun or the end, through the analog chain.
+        const float *in = reinterpret_cast<const float *>(m_buffer.constData());
         m_scratch.resize(size_t(frames * Decoder::Channels));
-        std::memcpy(m_scratch.data(), m_buffer.constData(), size_t(take * FrameBytes));
-        std::fill(m_scratch.begin() + take * Decoder::Channels, m_scratch.end(), 0.f);
-        if (m_fx.parameters().active() || m_fx.noiseEnvelope() > 0) m_fx.process(m_scratch.data(), int(frames));
-        const float *src = m_scratch.data();
+        float *out = m_scratch.data();
+        // The turntable motor coming up to speed.
+        if (m_ramp < 1) m_ramp = std::min(1.0, m_ramp + double(frames) / (std::max(0.05, m_rampSeconds) * m_rate));
+        // Fast at first, easing into speed.
+        const double speed = m_speed * (m_ramp >= 1 ? 1.0 : 0.25 + 0.75 * (1 - (1 - m_ramp) * (1 - m_ramp)));
+        qint64 take = 0, produced = 0;
+        if (m_held) {
+            // The record is held by hand: the music waits; the analog chain plays the hand.
+        } else if (std::abs(speed - 1) < 1e-9 && m_frac == 0) {
+            take = produced = std::min(frames, available);
+            std::memcpy(out, in, size_t(take * FrameBytes));
+        } else {
+            // Varispeed: the turntable's speed against the record's, the pitch fader, spin-up.
+            double pos = m_frac;
+            for (; produced < frames; ++produced) {
+                const qint64 i0 = qint64(pos);
+                if (i0 + 1 >= available) break;
+                const float f = float(pos - double(i0));
+                out[2 * produced] = in[2 * i0] + (in[2 * i0 + 2] - in[2 * i0]) * f;
+                out[2 * produced + 1] = in[2 * i0 + 1] + (in[2 * i0 + 3] - in[2 * i0 + 1]) * f;
+                pos += speed;
+            }
+            take = std::min<qint64>(qint64(pos), available);
+            m_frac = pos - double(take);
+            if (produced < frames && m_endOfStream) { take = available; m_frac = 0; }
+        }
+        const qint64 silent = frames - produced;
+        std::fill(m_scratch.begin() + produced * Decoder::Channels, m_scratch.end(), 0.f);
+        // Music, then silence for an underrun or the end, through the analog chain.
+        const float *future = in + take * Decoder::Channels;
+        m_fx.process(out, int(frames), future, int(available - take));
+        const float *src = out;
         if (m_int16) {
             auto *dst = reinterpret_cast<qint16 *>(data);
             for (qint64 i = 0; i < frames * Decoder::Channels; ++i)
@@ -158,7 +196,7 @@ protected:
         } else {
             std::memcpy(data, src, size_t(frames * FrameBytes));
         }
-        for (qint64 i = 0; i < take; ++i) {                // stereo tap for visualizers
+        for (qint64 i = 0; i < produced; ++i) {             // stereo tap for visualizers
             const qint64 f = m_tapFrames++ % TapFrames;
             m_tap[2 * f] = src[2 * i]; m_tap[2 * f + 1] = src[2 * i + 1];
         }
@@ -167,7 +205,7 @@ protected:
         // After the last track, keep the clock running through the trailing silence so
         // the end is reported once the final samples have actually been heard. (During
         // a mid-track underrun the clock must not move, or positions would drift.)
-        if (m_endOfStream && m_buffer.isEmpty()) m_readFrame += silent;
+        if (m_endOfStream && m_buffer.isEmpty() && !m_held) m_readFrame += silent;
         m_cv.notify_all();
         return frames * outFrameBytes;
     }
@@ -179,6 +217,7 @@ private:
         m_buffer.clear();
         m_segments.clear();
         m_readFrame = m_writeFrame = 0;
+        m_frac = 0;
         m_endOfStream = false;
         m_awaitingNext = false;
         m_tailToken = -1;
@@ -258,6 +297,8 @@ private:
     Decoder m_decoder;
     AnalogFX::DSP m_fx;
     std::vector<float> m_scratch;
+    double m_speed = 1, m_frac = 0, m_ramp = 1, m_rampSeconds = 0.8;
+    bool m_held = false;
     mutable std::mutex m_mutex;
     std::condition_variable m_cv;
     std::thread m_thread;
@@ -329,14 +370,14 @@ bool PlaybackEngine::streamEnded() const { return m_streamEnded; }
 
 void PlaybackEngine::pause() {
     if (!m_sink || m_paused) return;
-    m_sink->suspend();
+    if (m_scratching) m_scratchResume = false; else m_sink->suspend();
     m_paused = true;
     emit stateChanged();
 }
 
 void PlaybackEngine::resume() {
     if (!m_sink || !m_paused) return;
-    m_sink->resume();
+    if (m_scratching) m_scratchResume = true; else m_sink->resume();
     m_paused = false;
     emit stateChanged();
 }
@@ -377,6 +418,39 @@ double PlaybackEngine::duration() const { return m_lastDuration; }
 void PlaybackEngine::setAnalog(const AnalogFX::Parameters &p) {
     m_analog = p;
     if (m_source) m_source->setAnalog(p);
+}
+
+void PlaybackEngine::spinUp(double seconds) {
+    if (m_source) m_source->spinUp(seconds);
+}
+
+void PlaybackEngine::beginScratch(bool tape) {
+    if (!m_source || !m_sink || m_scratching || m_reportedToken < 0) return;
+    m_scratching = true;
+    m_scratchTape = tape;
+    m_scratchResume = !m_paused;
+    m_scratchStart = position();
+    m_scratchOffset = 0;
+    m_source->setHeld(true);
+    m_source->setScratch({true, 0, tape, m_paused ? 0.0 : 1.0});
+    // The noise and the hand need the output running even when paused.
+    if (m_sink->state() == QAudio::SuspendedState) m_sink->resume();
+}
+
+void PlaybackEngine::scratchTo(double offsetSeconds) {
+    if (!m_scratching) return;
+    m_scratchOffset = std::clamp(offsetSeconds, -m_scratchStart, std::max(0.0, m_source->aheadSeconds() - 0.01));
+    m_source->setScratch({true, m_scratchOffset, m_scratchTape, 0});
+}
+
+void PlaybackEngine::endScratch() {
+    if (!m_scratching) return;
+    m_scratching = false;
+    m_source->setScratch({});
+    m_source->setHeld(false);
+    if (std::abs(m_scratchOffset) > 0.005) m_source->seekCurrent(m_scratchStart + m_scratchOffset);
+    if (!m_scratchResume && m_sink) m_sink->suspend();
+    emit positionChanged();
 }
 
 int PlaybackEngine::tapSince(qint64 *cursor, QVector<float> &stereo) const {
