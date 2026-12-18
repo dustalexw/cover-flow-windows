@@ -62,6 +62,7 @@ class AppController : public QObject {
     Q_PROPERTY(QVariantList lyricResults READ lyricResults NOTIFY lookupChanged)
     Q_PROPERTY(QVariantList artworkResults READ artworkResults NOTIFY lookupChanged)
     Q_PROPERTY(QString artworkPreview READ artworkPreview NOTIFY lookupChanged)
+    Q_PROPERTY(QVariantList artCandidates READ artCandidates NOTIFY lookupChanged)
 public:
     AppController(LibraryStore *library, PlaybackEngine *engine, Player *player, ArtworkImageProvider *images, QObject *parent = nullptr);
 
@@ -143,6 +144,7 @@ public:
     // Choose Artwork from File › Back Cover / Disc Art, and Remove Back & Disc Art.
     Q_INVOKABLE void chooseExtraArtwork(const QString &albumId, const QString &kind, int disc, const QUrl &file);
     Q_INVOKABLE void removeExtraArtwork(const QString &albumId);
+    Q_INVOKABLE void chooseBookletPages(const QString &albumId, const QList<QUrl> &files);
     // saveToFiles: -1 follows Settings › Editing, 0/1 overrides it for this edit.
     Q_INVOKABLE void updateAlbumInfo(const QString &albumId, const QString &title, const QString &artist, const QString &year, const QString &genre, int saveToFiles = -1);
     Q_INVOKABLE QVariantMap trackInfo(const QString &trackId) const;
@@ -173,6 +175,15 @@ public:
     // Artwork lookup
     Q_INVOKABLE void searchArtwork(const QString &title, const QString &artist);
     Q_INVOKABLE void previewArtwork(int index);
+    // Back covers, disc art and booklets online: every image for the chosen result.
+    QVariantList artCandidates() const;
+    Q_INVOKABLE void loadArtCandidates(int resultIndex);
+    // Saves one candidate as what it is (front, back, disc N, booklet page, spine).
+    Q_INVOKABLE void useArtCandidate(const QString &albumId, int candidate);
+    // The usual picks at once: front (when asked), back and one image per disc.
+    Q_INVOKABLE void useSuggestedArt(const QString &albumId, bool includeFront);
+    // Every booklet page of the candidate's edition, in order.
+    Q_INVOKABLE void useBooklet(const QString &albumId, int candidate);
     Q_INVOKABLE void useArtworkPreview(const QString &albumId);
     Q_INVOKABLE void clearLookup();
 
@@ -242,6 +253,8 @@ private:
     QVector<LyricMatch> m_lyricMatches;
     QUuid m_lyricSearchTrack;
     QVector<ArtworkMatch> m_artworkMatches;
+    QVector<ArtCandidate> m_artCandidates;
+    void applyCandidates(const QUuid &albumID, QVector<ArtCandidate> queue, int saved);
     QByteArray m_artworkData;
     QString m_artworkPreview;
 };

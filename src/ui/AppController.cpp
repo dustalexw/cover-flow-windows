@@ -239,6 +239,7 @@ QVariantMap AppController::albumInfo(const QString &albumId) const {
             {"artwork", QString("image://artwork/%1/%2").arg(albumId).arg(a->artworkVersion)},
             {"trackCount", int(a->trackIDs.size())},
             {"hasExtraImages", a->extraImages && !a->extraImages->isEmpty()},
+            {"hasBooklet", !a->imagesOfKind("booklet").isEmpty()},
             {"discNumbers", [&] {
                 QList<int> discs;
                 for (const Track *t : m_library->tracksOf(*a)) if (!discs.contains(t->discNumber.value_or(1))) discs << t->discNumber.value_or(1);
@@ -304,6 +305,24 @@ void AppController::chooseExtraArtwork(const QString &albumId, const QString &ki
     if (!m_library->addExtraImage(QUuid::fromString(albumId), kind, number, f.readAll(), &error))
         showBanner(error.isEmpty() ? QStringLiteral("That image couldn’t be used.") : error, QString(), "warning");
     else emit artworkSaved();
+}
+
+void AppController::chooseBookletPages(const QString &albumId, const QList<QUrl> &files) {
+    QStringList paths;
+    for (const QUrl &u : files) paths << u.toLocalFile();
+    std::sort(paths.begin(), paths.end(), [](const QString &a, const QString &b) {
+        return Text::naturalCompare(QFileInfo(a).fileName(), QFileInfo(b).fileName()) < 0;
+    });
+    const QUuid id = QUuid::fromString(albumId);
+    m_library->removeExtraImages(id, "booklet");
+    int page = 0, failed = 0;
+    for (const QString &p : paths) {
+        QFile f(p);
+        if (f.open(QIODevice::ReadOnly) && m_library->addExtraImage(id, "booklet", page + 1, f.readAll())) ++page;
+        else ++failed;
+    }
+    if (failed) showBanner(QString("%1 of the pages couldn’t be used.").arg(failed), QString(), "warning");
+    else if (page) showBanner(QString("Added a %1-page booklet.").arg(page), "Open the case in Cover Flow (turning style: Open Like a Jewel Case) to see it.", "success");
 }
 
 void AppController::removeExtraArtwork(const QString &albumId) { m_library->removeExtraImages(QUuid::fromString(albumId)); }
@@ -622,11 +641,105 @@ void AppController::useArtworkPreview(const QString &albumId) {
     else { m_lookupMessage = error; emit lookupChanged(); }
 }
 
+QVariantList AppController::artCandidates() const {
+    QVariantList out;
+    for (int i = 0; i < m_artCandidates.size(); ++i) {
+        const ArtCandidate &c = m_artCandidates[i];
+        out.append(QVariantMap{{"index", i}, {"kind", c.kind}, {"disc", c.disc ? QVariant(*c.disc) : QVariant()},
+                               {"preview", (c.previewUrl.isEmpty() ? c.url : c.previewUrl).toString()},
+                               {"source", c.source}, {"note", c.note}});
+    }
+    return out;
+}
+
+void AppController::loadArtCandidates(int resultIndex) {
+    if (resultIndex < 0 || resultIndex >= m_artworkMatches.size()) return;
+    m_lookupBusy = true;
+    m_lookupMessage = QStringLiteral("Looking for covers, back covers, disc art and booklets…");
+    m_artCandidates.clear();
+    const int serial = ++m_lookupSerial;
+    emit lookupChanged();
+    m_lookup.artCandidates(m_artworkMatches[resultIndex], m_settings.value("artwork.fanartKey").toString(),
+                           [this, serial](QVector<ArtCandidate> found) {
+        if (serial != m_lookupSerial) return;
+        m_lookupBusy = false;
+        m_artCandidates = found;
+        m_lookupMessage = found.isEmpty() ? QStringLiteral("No artwork is available for this album. Try another result.") : QString();
+        emit lookupChanged();
+    });
+}
+
+void AppController::applyCandidates(const QUuid &albumID, QVector<ArtCandidate> queue, int saved) {
+    if (queue.isEmpty()) {
+        m_lookupBusy = false;
+        m_lookupMessage = saved > 0 ? QString("Saved %1.").arg(saved == 1 ? QStringLiteral("1 image") : QString("%1 images").arg(saved)) : m_lookupMessage;
+        emit lookupChanged();
+        if (saved > 0) emit artworkSaved();
+        return;
+    }
+    const ArtCandidate c = queue.takeFirst();
+    const int serial = m_lookupSerial;
+    m_lookup.image(c.url, [this, albumID, c, queue, saved, serial](QByteArray data, QString error) mutable {
+        if (serial != m_lookupSerial) return;
+        if (!error.isEmpty()) { m_lookupMessage = error; return applyCandidates(albumID, queue, saved); }
+        QString problem;
+        bool ok;
+        if (c.kind == "front") {
+            ok = m_library->setArtwork(albumID, data, &problem);
+            if (ok) embedArtwork(albumID, data);
+        } else {
+            ok = m_library->addExtraImage(albumID, c.kind, c.disc, data, &problem);
+        }
+        if (!ok) m_lookupMessage = problem;
+        applyCandidates(albumID, queue, saved + (ok ? 1 : 0));
+    });
+}
+
+void AppController::useArtCandidate(const QString &albumId, int candidate) {
+    if (candidate < 0 || candidate >= m_artCandidates.size()) return;
+    m_lookupBusy = true;
+    m_lookupMessage = QStringLiteral("Downloading…");
+    emit lookupChanged();
+    applyCandidates(QUuid::fromString(albumId), {m_artCandidates[candidate]}, 0);
+}
+
+void AppController::useSuggestedArt(const QString &albumId, bool includeFront) {
+    const auto picks = MusicLookupClient::defaultChoices(m_artCandidates);
+    QVector<ArtCandidate> queue;
+    if (includeFront && picks.front) queue << *picks.front;
+    if (picks.back) queue << *picks.back;
+    for (const ArtCandidate &d : picks.discs) queue << d;
+    if (queue.isEmpty()) { m_lookupMessage = QStringLiteral("Nothing to add for this album."); emit lookupChanged(); return; }
+    m_lookupBusy = true;
+    m_lookupMessage = QString("Downloading %1 images…").arg(queue.size());
+    emit lookupChanged();
+    applyCandidates(QUuid::fromString(albumId), queue, 0);
+}
+
+void AppController::useBooklet(const QString &albumId, int candidate) {
+    if (candidate < 0 || candidate >= m_artCandidates.size()) return;
+    const QString edition = m_artCandidates[candidate].note;
+    QVector<ArtCandidate> pages;
+    for (const ArtCandidate &c : m_artCandidates) if (c.kind == "booklet" && c.note == edition) pages << c;
+    if (pages.isEmpty()) return;
+    // A new booklet replaces the old one's pages beyond its length.
+    const QUuid id = QUuid::fromString(albumId);
+    if (const Album *a = m_library->album(id); a && a->extraImages) {
+        bool hasOld = false;
+        for (const AlbumImage &i : *a->extraImages) if (i.kind == "booklet" && i.disc.value_or(1) > pages.size()) hasOld = true;
+        if (hasOld) m_library->removeExtraImages(id, "booklet");
+    }
+    m_lookupBusy = true;
+    m_lookupMessage = QString("Downloading %1 booklet pages…").arg(pages.size());
+    emit lookupChanged();
+    applyCandidates(id, pages, 0);
+}
+
 void AppController::clearLookup() {
     ++m_lookupSerial;
     m_lookupBusy = false;
     m_lookupMessage.clear();
-    m_lyricMatches.clear(); m_artworkMatches.clear(); m_artworkData.clear(); m_artworkPreview.clear();
+    m_lyricMatches.clear(); m_artworkMatches.clear(); m_artworkData.clear(); m_artworkPreview.clear(); m_artCandidates.clear();
     emit lookupChanged();
 }
 

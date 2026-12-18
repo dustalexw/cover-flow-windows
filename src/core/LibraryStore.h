@@ -59,7 +59,7 @@ public:
     void setTrackPath(const QUuid &trackID, const QString &path);
     // Back/disc/booklet art: replaces the image of the same kind and disc.
     bool addExtraImage(const QUuid &albumID, const QString &kind, std::optional<int> disc, const QByteArray &data, QString *error = nullptr);
-    void removeExtraImages(const QUuid &albumID);
+    void removeExtraImages(const QUuid &albumID, const QString &kind = {});   // empty: all kinds
     const Album *albumOfTrack(const QUuid &trackID) const;
     // Keep media organized. Off by default: files are played where they are.
     struct MediaOptions { bool keepOrganized = false; MediaOrganizer::Mode mode = MediaOrganizer::Mode::Copy; QString folder; };

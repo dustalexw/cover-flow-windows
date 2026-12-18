@@ -11,7 +11,7 @@ Popup {
     property var colors: ({ background: Theme.panel, foreground: Theme.text, secondary: Theme.secondary, accent: Theme.accent, dark: Theme.dark })
     property var tracks: []
     signal editRequested(string albumId)
-    signal findArtworkRequested(string albumId)
+    signal findArtworkRequested(string albumId, string kind)
     signal removeRequested(var albumIds)
 
     function openAlbum(id) {
@@ -140,7 +140,8 @@ Popup {
                         MenuItem { text: "Add to Queue"; onTriggered: app.addAlbumsToQueue([root.albumId]) }
                         MenuSeparator {}
                         MenuItem { text: "Edit Album Info…"; onTriggered: root.editRequested(root.albumId) }
-                        MenuItem { text: "Find Artwork Online…"; onTriggered: root.findArtworkRequested(root.albumId) }
+                        MenuItem { text: "Find Artwork Online…"; onTriggered: root.findArtworkRequested(root.albumId, "front") }
+                        MenuItem { text: "Find Back Cover && Disc Art Online…"; visible: !root.info.isDemo; height: visible ? implicitHeight : 0; onTriggered: root.findArtworkRequested(root.albumId, "back") }
                         Menu {
                             title: "Choose Artwork from File"
                             MenuItem { text: "Front Cover…"; onTriggered: { artworkPicker.kind = "front"; artworkPicker.open() } }
@@ -153,9 +154,10 @@ Popup {
                                     onTriggered: { artworkPicker.kind = "disc"; artworkPicker.disc = modelData; artworkPicker.open() }
                                 }
                             }
+                            MenuItem { text: "Booklet Pages…"; onTriggered: bookletPicker.open() }
                         }
                         MenuItem { text: "Remove Artwork"; enabled: !!root.info.hasArtwork && !root.info.isDemo; onTriggered: app.removeArtwork(root.albumId) }
-                        MenuItem { text: "Remove Back & Disc Art"; visible: !!root.info.hasExtraImages; height: visible ? implicitHeight : 0; onTriggered: app.removeExtraArtwork(root.albumId) }
+                        MenuItem { text: root.info.hasBooklet ? "Remove Back, Disc && Booklet Art" : "Remove Back && Disc Art"; visible: !!root.info.hasExtraImages; height: visible ? implicitHeight : 0; onTriggered: app.removeExtraArtwork(root.albumId) }
                         MenuSeparator {}
                         MenuItem { text: "Remove from Collection…"; onTriggered: root.removeRequested([root.albumId]) }
                     }
@@ -335,6 +337,13 @@ Popup {
         onAccepted: app.removeTrack(track.trackId)
     }
 
+    FileDialog {
+        id: bookletPicker
+        title: "Choose Booklet Pages (in page order by name)"
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff)"]
+        onAccepted: app.chooseBookletPages(root.albumId, selectedFiles)
+    }
     FileDialog {
         id: artworkPicker
         property string kind: "front"

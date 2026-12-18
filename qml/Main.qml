@@ -469,7 +469,8 @@ ApplicationWindow {
         MenuSeparator {}
         MenuItem { text: "Show Tracks"; enabled: !albumMenu.many; onTriggered: detail.openAlbum(albumMenu.albumIds[0]) }
         MenuItem { text: "Edit Album Info…"; enabled: !albumMenu.many; onTriggered: editDialog.start(albumMenu.albumIds[0]) }
-        MenuItem { text: "Find Artwork Online…"; enabled: !albumMenu.many; onTriggered: artworkDialog.start(albumMenu.albumIds[0]) }
+        MenuItem { text: "Find Artwork Online…"; enabled: !albumMenu.many; onTriggered: artworkDialog.start(albumMenu.albumIds[0], "front") }
+        MenuItem { text: "Find Back Cover && Disc Art Online…"; enabled: !albumMenu.many; onTriggered: artworkDialog.start(albumMenu.albumIds[0], "back") }
         MenuSeparator {}
         MenuItem { text: albumMenu.many ? "Remove " + albumMenu.albumIds.length + " Albums…" : "Remove from Collection…"; onTriggered: confirmRemove.ask(albumMenu.albumIds) }
     }
@@ -477,7 +478,7 @@ ApplicationWindow {
     AlbumDetail {
         id: detail
         onEditRequested: (id) => editDialog.start(id)
-        onFindArtworkRequested: (id) => artworkDialog.start(id)
+        onFindArtworkRequested: (id, kind) => artworkDialog.start(id, kind)
         onRemoveRequested: (ids) => confirmRemove.ask(ids)
     }
     EditAlbumDialog { id: editDialog }
@@ -581,6 +582,7 @@ ApplicationWindow {
         const sp = /settings=(\d)/.exec(state)
         if (sp) settingsWindow.showPage(parseInt(sp[1]))
         if (state.indexOf("demo") >= 0) app.addDemoCollection()
+        if (state.indexOf("findart") >= 0) artworkDialog.start(first, "back")
         if (state.indexOf("flip") >= 0) coverFlow.toggleFlip(coverFlow.currentId)
     }
 }

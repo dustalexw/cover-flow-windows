@@ -53,7 +53,56 @@ static QByteArray http(int status, const QByteArray &body, const QByteArray &ext
 
 class TestLookup : public QObject {
     Q_OBJECT
+    static QByteArray fixture(const char *name) {
+        QFile f(QString(TEST_DATA_DIR) + "/" + name);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }
 private slots:
+    void parsesCoverArtArchiveCandidates() {
+        const auto list = MusicLookupClient::parseCoverCandidates(fixture("caa-index.json"), "1997 · GB");
+        QCOMPARE(list.size(), 6);   // the foreign host and the obi are left out
+        QCOMPARE(list[0].kind, QString("front"));
+        QCOMPARE(list[0].url.toString(), QString("https://coverartarchive.org/release/a/1-1200.jpg"));
+        QCOMPARE(list[0].previewUrl.toString(), QString("https://coverartarchive.org/release/a/1-250.jpg"));
+        QCOMPARE(list[1].kind, QString("back"));
+        QCOMPARE(list[2].kind, QString("booklet")); QCOMPARE(*list[2].disc, 1);
+        QCOMPARE(list[3].kind, QString("booklet")); QCOMPARE(*list[3].disc, 2);
+        QCOMPARE(list[4].kind, QString("disc")); QCOMPARE(*list[4].disc, 2);   // "Disc 2"
+        QCOMPARE(list[5].kind, QString("disc")); QCOMPARE(*list[5].disc, 3);   // next after 2
+        QCOMPARE(list[1].note, QString("1997 · GB"));
+        QCOMPARE(MusicLookupClient::releaseIdInIndex(fixture("caa-index.json")), QString("aaaa1111-0000-0000-0000-000000000001"));
+    }
+    void ordersEditions() {
+        const auto editions = MusicLookupClient::parseEditions(fixture("mb-releases.json"));
+        QCOMPARE(editions.size(), 3);
+        QCOMPARE(editions[0].first, QString("dddd4444-0000-0000-0000-000000000004"));   // has a back, most images
+        QCOMPARE(editions[0].second, QString("2017 · OKNOTOK"));
+        QCOMPARE(editions[1].first, QString("aaaa1111-0000-0000-0000-000000000001"));
+        QCOMPARE(editions[1].second, QString("1997 · GB"));
+        QCOMPARE(editions[2].first, QString("bbbb2222-0000-0000-0000-000000000002"));
+    }
+    void parsesAudioDBAndFanart() {
+        const auto audio = MusicLookupClient::parseAudioDBCandidates(fixture("audiodb-album.json"));
+        QCOMPARE(audio.size(), 3);
+        QCOMPARE(audio[0].kind, QString("front"));
+        QCOMPARE(audio[2].kind, QString("disc"));
+        QCOMPARE(audio[2].url.scheme(), QString("https"));
+        QCOMPARE(audio[2].previewUrl.toString(), audio[2].url.toString() + "/small");
+        const auto fan = MusicLookupClient::parseFanartCandidates(fixture("fanart-album.json"), "abcdef00-0000-0000-0000-000000000000");
+        QCOMPARE(fan.size(), 3);
+        QCOMPARE(fan[1].kind, QString("disc"));
+        QCOMPARE(*fan[1].disc, 2);   // most liked first
+        QCOMPARE(fan[1].note, QString("5 likes"));
+        QVERIFY(fan[1].previewUrl.toString().contains("/preview/"));
+
+        auto all = MusicLookupClient::parseCoverCandidates(fixture("caa-index.json"), "") + audio + fan;
+        const auto picks = MusicLookupClient::defaultChoices(all);
+        QVERIFY(picks.front && picks.front->source == "Cover Art Archive");
+        QVERIFY(picks.back && picks.back->source == "Cover Art Archive");
+        QCOMPARE(picks.discs.size(), 2);
+        QCOMPARE(picks.discs.value(1).source, QString("fanart.tv"));   // cut-outs cover as many discs as the scans
+    }
+
     void urls() {
         const QUrlQuery q(MusicLookupClient::lyricsURL(" I Hope, I Think, I Know ", "Oasis & Friends+1"));
         QCOMPARE(q.queryItemValue("track_name", QUrl::FullyDecoded), QString("I Hope, I Think, I Know"));

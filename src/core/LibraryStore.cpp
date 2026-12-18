@@ -791,13 +791,16 @@ bool LibraryStore::addExtraImage(const QUuid &albumID, const QString &kind, std:
     return true;
 }
 
-void LibraryStore::removeExtraImages(const QUuid &albumID) {
+void LibraryStore::removeExtraImages(const QUuid &albumID, const QString &kind) {
     auto it = m_albumIndex.find(albumID);
     if (it == m_albumIndex.end()) return;
     Album &a = m_albums[*it];
     if (!a.extraImages) return;
     QVector<AlbumImage> keep;
-    for (const AlbumImage &i : *a.extraImages) { if (i.format) keep.append(i); else ArtworkStore::remove(i.file); }
+    for (const AlbumImage &i : *a.extraImages) {
+        if (i.format || (!kind.isEmpty() && i.kind != kind)) keep.append(i);
+        else ArtworkStore::remove(i.file);
+    }
     if (keep.isEmpty()) a.extraImages.reset(); else a.extraImages = keep;
     scheduleSave();
     emit changed();

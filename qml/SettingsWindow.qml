@@ -130,7 +130,18 @@ ApplicationWindow {
                         values: ["flip", "spin", "back"]
                         labels: ["Flip, with Discs Sliding Out", "Flip, with a Spinning Disc", "Flip to the Back Cover Only"]
                     }
-                    Note { text: "Flip a cover in Cover Flow (F or Alt-click) to see its back and its discs. Cover Flow looks for images named like “Back.jpg” or “CD1.png” beside your music (and in Scans or Artwork folders) and for pictures embedded in the files." }
+                    Note { text: "Flip a cover in Cover Flow (F or Alt-click) to see its back and its discs. Cover Flow looks for images named like “Back.jpg” or “CD1.png” beside your music (and in Scans or Artwork folders), pictures embedded in the files, and online in the Cover Art Archive and TheAudioDB (Find Back Cover & Disc Art Online)." }
+                    RowLayout {
+                        Label { text: "fanart.tv personal key"; color: Theme.text; Layout.preferredWidth: 170 }
+                        TextField {
+                            Layout.fillWidth: true
+                            text: root.str("artwork.fanartKey", "")
+                            placeholderText: "Optional"
+                            selectByMouse: true
+                            onEditingFinished: app.setSetting("artwork.fanartKey", text.trim())
+                        }
+                    }
+                    Note { text: "A free personal key from fanart.tv adds its large collection of disc art." }
 
                     SectionTitle { text: "Editing" }
                     Check { text: "Save album and track edits to the audio files"; checked: app.writeEditsToFiles; onToggled: app.writeEditsToFiles = checked }
