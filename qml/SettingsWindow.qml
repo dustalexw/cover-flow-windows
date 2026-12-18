@@ -117,6 +117,12 @@ ApplicationWindow {
                         Label { text: "Theme"; color: Theme.text; Layout.preferredWidth: 170 }
                         ComboBox { model: ["Dark", "Light", "Match System"]; currentIndex: app.theme; onActivated: (i) => app.theme = i; Layout.fillWidth: true }
                     }
+                    Choice {
+                        label: "Cover Flow theme"; key: "coverFlow.theme"; fallback: "standard"
+                        values: ["standard", "responsive", "midnight", "paper", "ember", "ocean", "forest", "rose", "sleek", "minimal", "realistic"]
+                        labels: ["Standard", "Responsive (colors from the cover)", "Midnight", "Paper", "Ember", "Ocean", "Forest", "Rose",
+                                 "Sleek (glossy black shelf)", "Minimal (plain white shelf)", "Realistic (walnut shelf)"]
+                    }
                     Note { text: "Dark lets covers stand out most. The background takes a quiet tint from the album you’re browsing." }
 
                     SectionTitle { text: "Album View" }

@@ -27,6 +27,7 @@ QtObject {
     readonly property string unpin: win ? "" : "📍"
     readonly property string eye: win ? "" : "◎"
     readonly property string reload: win ? "" : "⟳"
+    readonly property string palette: win ? "\uE790" : "◐"
     readonly property string visualizer: win ? "\uE9E9" : "∿"
     readonly property string settings: win ? "\uE713" : "⚙"
     readonly property string fullScreen: win ? "\uE740" : "⛶"

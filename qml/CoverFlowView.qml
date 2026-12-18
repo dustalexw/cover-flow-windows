@@ -24,6 +24,149 @@ FocusScope {
     readonly property string turnStyle: { app.mediaRevision; return app.setting("coverFlip.style", "flip") }
     function toggleFlip(albumId) { flippedId = flippedId === albumId ? "" : albumId }
 
+    // ----- themes (CoverFlowTheme.swift): T cycles, Shift+T goes back -----
+    readonly property var themeIds: ["standard", "responsive", "midnight", "paper", "ember", "ocean", "forest", "rose", "sleek", "minimal", "realistic"]
+    readonly property string theme: { app.mediaRevision; const t = String(app.setting("coverFlow.theme", "standard")); return themeIds.indexOf(t) >= 0 ? t : "standard" }
+    readonly property var fixedThemes: ({
+        midnight: ["#16203A", "#070A12", "#E8ECF6", "#86AEFF"], paper: ["#F6F1E6", "#E6DDCB", "#2A241C", "#8A4B1F"],
+        ember: ["#34130C", "#120605", "#F7E7DD", "#FF8E52"], ocean: ["#0D313B", "#04141A", "#E0F4F6", "#52D6C8"],
+        forest: ["#182C20", "#08110C", "#E5F0E7", "#92D17F"], rose: ["#F8E7EA", "#EACFD5", "#3A1E26", "#B0385A"],
+        sleek: ["#1D1E22", "#060607", "#F2F2F4", "#D9DEE6"], minimal: ["#F7F7F5", "#F7F7F5", "#141414", "#141414"],
+        realistic: ["#3B2A1F", "#17100B", "#F4EADB", "#E2AA5C"] })
+    readonly property var responsivePalette: theme === "responsive" && currentId ? app.albumPalette(currentId) : null
+    readonly property var themeColors: {
+        if (fixedThemes[theme]) return fixedThemes[theme]
+        if (responsivePalette) {
+            const base = Qt.color(responsivePalette.background)
+            const deeper = Qt.darker(base, responsivePalette.dark ? 1.6 : 1.15)
+            return [base, deeper, responsivePalette.foreground, responsivePalette.accent]
+        }
+        return null
+    }
+    readonly property bool themed: themeColors !== null
+    readonly property bool darkWall: themed ? (lum(wallTop) + lum(wallBottom)) / 2 < 0.3 : Theme.dark
+    function lum(c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+    readonly property color wallTop: themed ? themeColors[0] : "transparent"
+    readonly property color wallBottom: themed ? themeColors[1] : Theme.base
+    readonly property color fg: themed ? themeColors[2] : Theme.text
+    readonly property color accent: themed ? themeColors[3] : Theme.accent
+    readonly property color secondary: themed ? Qt.rgba(fg.r, fg.g, fg.b, 0.68) : Theme.secondary
+    readonly property color hover: themed ? Qt.rgba(fg.r, fg.g, fg.b, 0.10) : Theme.hover
+    readonly property color hairline: themed ? Qt.rgba(fg.r, fg.g, fg.b, 0.18) : Theme.hairline
+    readonly property color onAccent: (0.299 * accent.r + 0.587 * accent.g + 0.114 * accent.b) > 0.55 ? "#111111" : "white"
+    readonly property real reflectionStrength: theme === "sleek" ? 1.8 : (theme === "minimal" || theme === "realistic") ? 0 : 1
+    readonly property bool hasShelf: theme === "sleek" || theme === "minimal" || theme === "realistic"
+    function cycleTheme(delta) {
+        const i = themeIds.indexOf(theme)
+        app.setSetting("coverFlow.theme", themeIds[(i + delta + themeIds.length) % themeIds.length])
+    }
+
+    // The wall behind the carousel.
+    Rectangle {
+        anchors.fill: parent
+        z: -10
+        visible: root.themed
+        gradient: Gradient {
+            GradientStop { position: 0; color: root.wallTop; Behavior on color { ColorAnimation { duration: 900 } } }
+            GradientStop { position: 1; color: root.wallBottom; Behavior on color { ColorAnimation { duration: 900 } } }
+        }
+        Canvas {   // plaster for Realistic
+            anchors.fill: parent
+            visible: root.theme === "realistic"
+            renderStrategy: Canvas.Threaded
+            onWidthChanged: requestPaint(); onHeightChanged: requestPaint(); onVisibleChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                if (!visible) return
+                let seed = 7
+                const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+                const count = Math.min(6000, width * height / 140)
+                for (let i = 0; i < count; ++i) {
+                    ctx.fillStyle = rnd() > 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.10)"
+                    ctx.fillRect(rnd() * width, rnd() * height, 1.2, 1.2)
+                }
+            }
+        }
+        Rectangle {   // a glow from above: lamp light (Realistic), a sheen (Sleek), the accent elsewhere
+            anchors.fill: parent
+            visible: root.theme !== "minimal"
+            gradient: Gradient {
+                GradientStop { position: 0; color: root.theme === "realistic" ? Qt.rgba(1, 0.84, 0.6, 0.20) : root.theme === "sleek" ? Qt.rgba(1, 1, 1, 0.06)
+                                                     : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.12) }
+                GradientStop { position: 0.55; color: "transparent" }
+            }
+        }
+    }
+    // The shelf the covers stand on, under the centre cover's bottom edge.
+    Item {
+        id: shelf
+        visible: root.hasShelf && root.count > 0
+        z: -5
+        x: 0; width: root.width
+        y: stage.y + root.coverSize
+        height: root.coverSize * 0.5
+        Rectangle {   // Sleek: lit front edge and a dark gloss below
+            visible: root.theme === "sleek"
+            width: parent.width; height: 1
+            gradient: Gradient { orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" } GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.35) } GradientStop { position: 1; color: "transparent" } }
+        }
+        Rectangle {
+            visible: root.theme === "sleek"
+            y: 1; width: parent.width; height: parent.height
+            gradient: Gradient { GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.05) } GradientStop { position: 0.6; color: Qt.rgba(0, 0, 0, 0.35) } GradientStop { position: 1; color: "transparent" } }
+        }
+        Rectangle {   // Minimal: a thin line
+            visible: root.theme === "minimal"
+            width: parent.width; height: 1.5
+            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.85)
+        }
+        Item {   // Realistic: a walnut shelf, its front edge and its shadow on the wall
+            visible: root.theme === "realistic"
+            readonly property real depth: Math.min(26, Math.max(10, root.coverSize * 0.05))
+            readonly property real front: Math.min(30, Math.max(12, root.coverSize * 0.06))
+            y: -depth * 0.55
+            width: parent.width
+            Canvas {
+                id: wood
+                width: parent.width; height: parent.depth + parent.front
+                renderStrategy: Canvas.Threaded
+                onWidthChanged: requestPaint()
+                onVisibleChanged: requestPaint()
+                onPaint: {
+                    const ctx = getContext("2d")
+                    const depth = parent.depth, front = parent.front
+                    function grain(y0, h, base, seed0) {
+                        ctx.fillStyle = base; ctx.fillRect(0, y0, width, h)
+                        let seed = seed0
+                        const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+                        const lines = Math.max(4, Math.floor(h / 2.2))
+                        for (let i = 0; i < lines; ++i) {
+                            const yy = y0 + (i + rnd()) * h / lines, amp = 0.6 + rnd() * 1.6, wave = 120 + rnd() * 260, phase = rnd() * Math.PI * 2
+                            ctx.beginPath(); ctx.moveTo(0, yy)
+                            for (let x = 0; x <= width; x += 6) ctx.lineTo(x, yy + amp * Math.sin(x / wave * Math.PI * 2 + phase))
+                            ctx.strokeStyle = rnd() > 0.35 ? "rgba(0,0,0," + (0.10 + rnd() * 0.14) + ")" : "rgba(255,255,255,0.05)"
+                            ctx.lineWidth = 0.6 + rnd() * 0.9
+                            ctx.stroke()
+                        }
+                    }
+                    grain(0, depth, "#805130", 3)
+                    let g = ctx.createLinearGradient(0, 0, 0, depth); g.addColorStop(0, "rgba(0,0,0,0.35)"); g.addColorStop(1, "rgba(255,255,255,0.06)")
+                    ctx.fillStyle = g; ctx.fillRect(0, 0, width, depth)
+                    grain(depth, front, "#5c381f", 11)
+                    ctx.fillStyle = "rgba(255,219,168,0.35)"; ctx.fillRect(0, depth, width, 1)
+                    g = ctx.createLinearGradient(0, depth, 0, depth + front); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.35)")
+                    ctx.fillStyle = g; ctx.fillRect(0, depth, width, front)
+                }
+            }
+            Rectangle {
+                y: wood.height; width: parent.width; height: parent.front * 2.5
+                gradient: Gradient { GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.55) } GradientStop { position: 1; color: "transparent" } }
+            }
+        }
+    }
+
     // ----- layout (CoverFlowLayout) -----
     readonly property bool compactCaption: width >= 900
     readonly property real captionHeight: compactCaption ? 100 : 148
@@ -103,6 +246,7 @@ FocusScope {
         case Qt.Key_PageUp: step(-5); event.accepted = true; break
         case Qt.Key_PageDown: step(5); event.accepted = true; break
         case Qt.Key_Return: case Qt.Key_Enter: if (count) root.openTracks(currentId); event.accepted = true; break
+        case Qt.Key_T: if (!(event.modifiers & Qt.ControlModifier)) { root.cycleTheme(event.modifiers & Qt.ShiftModifier ? -1 : 1); event.accepted = true } break
         case Qt.Key_F: if (count && !(event.modifiers & Qt.ControlModifier)) { root.toggleFlip(currentId); event.accepted = true } break
         }
     }
@@ -185,7 +329,7 @@ FocusScope {
                             return m.times(p).times(r).times(back)
                         }
                     },
-                    Scale { origin.x: cover.width / 2; origin.y: cover.height / 2; xScale: cover.scaleFactor; yScale: cover.scaleFactor },
+                    Scale { origin.x: cover.width / 2; origin.y: root.hasShelf ? cover.size : cover.height / 2; xScale: cover.scaleFactor; yScale: cover.scaleFactor },
                     Translate { x: cover.offsetX }
                 ]
 
@@ -199,7 +343,7 @@ FocusScope {
                         width: art.paintedWidth + spread * 2; height: art.paintedHeight + spread * 2
                         radius: spread + 3
                         color: "black"
-                        opacity: (Theme.dark ? 0.14 : 0.035) * (0.4 + 0.6 * cover.emphasis)
+                        opacity: (root.darkWall ? 0.14 : 0.035) * (0.4 + 0.6 * cover.emphasis)
                     }
                 }
                 Rectangle {   // selection ring
@@ -207,7 +351,7 @@ FocusScope {
                     x: art.paintedX - 5; y: art.paintedY - 5
                     width: art.paintedWidth + 10; height: art.paintedHeight + 10
                     radius: 6; color: "transparent"
-                    border.color: Theme.accent; border.width: 3
+                    border.color: root.accent; border.width: 3
                 }
                 // ----- CD discs (behind the cover, slide out when it is turned over) -----
                 Repeater {
@@ -378,7 +522,7 @@ FocusScope {
                     Rectangle {
                         x: art.paintedX; y: art.paintedY; width: art.paintedWidth; height: art.paintedHeight
                         color: "black"
-                        opacity: (Theme.dark ? 0.40 : 0.22) * cover.shade
+                        opacity: (root.darkWall ? 0.40 : 0.22) * cover.shade
                     }
                 }
                 // The inside of the jewel case lid: the booklet's first page (or a plain
@@ -504,7 +648,8 @@ FocusScope {
                     y: cover.size + 3
                     width: cover.size; height: cover.size * 0.14
                     clip: true
-                    opacity: (1 - cover.shade * 0.5) * (Theme.dark ? 0.22 : 0.16)
+                    visible: root.reflectionStrength > 0
+                    opacity: Math.min(1, (1 - cover.shade * 0.5) * (root.darkWall ? 0.22 : 0.16) * root.reflectionStrength)
                     Image {
                         width: cover.size; height: cover.size
                         y: -(cover.size - art.paintedY - art.paintedHeight)
@@ -518,7 +663,7 @@ FocusScope {
                         anchors.fill: parent
                         gradient: Gradient {
                             GradientStop { position: 0; color: "transparent" }
-                            GradientStop { position: 1; color: Theme.base }
+                            GradientStop { position: 1; color: root.wallBottom }
                         }
                     }
                 }
@@ -645,18 +790,18 @@ FocusScope {
                     spacing: 8
                     Rectangle {
                         visible: !!caption.album.isDemo
-                        radius: 4; color: Theme.hover
+                        radius: 4; color: root.hover
                         implicitWidth: demo.implicitWidth + 10; implicitHeight: demo.implicitHeight + 4
                         Layout.preferredWidth: implicitWidth; Layout.preferredHeight: implicitHeight
                         Layout.alignment: Qt.AlignVCenter
-                        Label { id: demo; anchors.centerIn: parent; text: "DEMO"; font.pixelSize: 10; font.bold: true; color: Theme.secondary }
+                        Label { id: demo; anchors.centerIn: parent; text: "DEMO"; font.pixelSize: 10; font.bold: true; color: root.secondary }
                     }
                     Label {
                         text: caption.album.title || ""
                         font.family: Theme.serif
                         font.pixelSize: root.compactCaption ? 24 : 26
                         font.weight: Font.DemiBold
-                        color: Theme.text
+                        color: root.fg
                         elide: Text.ElideRight
                         Layout.maximumWidth: caption.width - 60
                         Layout.preferredWidth: implicitWidth
@@ -666,7 +811,7 @@ FocusScope {
                     Layout.alignment: root.compactCaption ? Qt.AlignLeft : Qt.AlignHCenter
                     text: caption.album.artist || ""
                     font.pixelSize: 15; font.weight: Font.Medium
-                    color: Theme.secondary
+                    color: root.secondary
                     elide: Text.ElideRight
                     Layout.maximumWidth: caption.width
                 }
@@ -674,7 +819,7 @@ FocusScope {
                     Layout.alignment: root.compactCaption ? Qt.AlignLeft : Qt.AlignHCenter
                     text: (caption.album.meta || "") + (caption.album.missingMetadata ? "  ·  Missing album info" : "")
                     font.pixelSize: 12
-                    color: Theme.secondary
+                    color: root.secondary
                     opacity: 0.85
                 }
             }
@@ -685,8 +830,8 @@ FocusScope {
                     text: caption.isCurrent ? (player.playing ? "Pause" : "Resume") : "Play"
                     highlighted: true
                     onClicked: app.toggleAlbum(caption.album.albumId)
-                    background: Rectangle { implicitWidth: 92; implicitHeight: 30; radius: 15; color: parent.down ? Qt.darker(Theme.accent, 1.2) : Theme.accent }
-                    contentItem: Label { text: parent.text; color: Theme.base; font.pixelSize: 13; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 92; implicitHeight: 30; radius: 15; color: parent.down ? Qt.darker(root.accent, 1.2) : root.accent }
+                    contentItem: Label { text: parent.text; color: root.onAccent; font.pixelSize: 13; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 }
                 Button {
                     id: mediaButton
@@ -696,8 +841,8 @@ FocusScope {
                     onClicked: root.toggleFlip(caption.album.albumId)
                     ToolTip.visible: hovered
                     ToolTip.text: media === "cd" ? "Turn the cover over (F). Right-click for options." : "Take it out of its sleeve (F). Right-click for options."
-                    background: Rectangle { implicitWidth: 80; implicitHeight: 30; radius: 15; color: parent.hovered || parent.flippedHere ? Theme.hover : "transparent"; border.color: Theme.hairline }
-                    contentItem: Label { text: parent.text; color: Theme.text; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 80; implicitHeight: 30; radius: 15; color: parent.hovered || parent.flippedHere ? root.hover : "transparent"; border.color: root.hairline }
+                    contentItem: Label { text: parent.text; color: root.fg; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     TapHandler { acceptedButtons: Qt.RightButton; onTapped: mediaMenu.popup() }
                     Menu {
                         id: mediaMenu
@@ -730,20 +875,20 @@ FocusScope {
                 Button {
                     text: "Tracks"
                     onClicked: root.openTracks(caption.album.albumId)
-                    background: Rectangle { implicitWidth: 80; implicitHeight: 30; radius: 15; color: parent.hovered ? Theme.hover : "transparent"; border.color: Theme.hairline }
-                    contentItem: Label { text: parent.text; color: Theme.text; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 80; implicitHeight: 30; radius: 15; color: parent.hovered ? root.hover : "transparent"; border.color: root.hairline }
+                    contentItem: Label { text: parent.text; color: root.fg; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 }
                 RowLayout {
                     visible: caption.isCurrent
                     spacing: 6
                     NowPlayingBars { barHeight: 11; animating: player.playing }
-                    Label { text: player.playing ? "Now Playing" : "Paused"; color: Theme.accent; font.pixelSize: 12 }
+                    Label { text: player.playing ? "Now Playing" : "Paused"; color: root.accent; font.pixelSize: 12 }
                 }
                 Label {
                     visible: !caption.isCurrent && player.hasTrack
                     text: "<a href='#'>Playing: " + player.albumTitle + "</a>"
                     textFormat: Text.StyledText
-                    linkColor: Theme.secondary
+                    linkColor: root.secondary
                     font.pixelSize: 12
                     onLinkActivated: root.reveal(player.currentAlbumId)
                     elide: Text.ElideRight

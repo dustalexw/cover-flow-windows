@@ -152,6 +152,18 @@ ApplicationWindow {
                 }
             }
             Menu {
+                title: "Cover Flow Theme"
+                Repeater {
+                    model: window.coverFlowThemes
+                    MenuItem {
+                        required property var modelData
+                        text: modelData[1]; checkable: true
+                        checked: { app.mediaRevision; return String(app.setting("coverFlow.theme", "standard")) === modelData[0] }
+                        onTriggered: app.setSetting("coverFlow.theme", modelData[0])
+                    }
+                }
+            }
+            Menu {
                 title: "Theme"
                 Repeater {
                     model: ["Dark", "Light", "Match System"]
@@ -265,6 +277,25 @@ ApplicationWindow {
                         onTriggered: app.setSetting("analog.fx.enabled", checked)
                     }
                     MenuItem { text: "Analog Settings…"; onTriggered: settingsWindow.showPage(2) }
+                }
+            }
+            ToolButton {
+                id: themeButton
+                text: Glyphs.palette; font.family: Glyphs.family; focusPolicy: Qt.NoFocus
+                visible: app.browseMode === 0
+                onClicked: themeMenu.popup(themeButton, 0, themeButton.height)
+                ToolTip.visible: hovered; ToolTip.text: "Cover Flow theme. Press T in Cover Flow to try the next one."
+                Menu {
+                    id: themeMenu
+                    Repeater {
+                        model: window.coverFlowThemes
+                        MenuItem {
+                            required property var modelData
+                            text: modelData[1]; checkable: true
+                            checked: { app.mediaRevision; return String(app.setting("coverFlow.theme", "standard")) === modelData[0] }
+                            onTriggered: app.setSetting("coverFlow.theme", modelData[0])
+                        }
+                    }
                 }
             }
             ToolButton { text: Glyphs.visualizer; font.family: Glyphs.family; focusPolicy: Qt.NoFocus; onClicked: visualizer.showVisualizer(); ToolTip.visible: hovered; ToolTip.text: "Visualizer (Ctrl+3)" }
@@ -558,6 +589,9 @@ ApplicationWindow {
         onOpenLyrics: lyricsWindow.showLyrics()
     }
     function showAlbumView() { albumView.show(); albumView.raise() }
+    readonly property var coverFlowThemes: [["standard", "Standard"], ["responsive", "Responsive"], ["midnight", "Midnight"], ["paper", "Paper"],
+        ["ember", "Ember"], ["ocean", "Ocean"], ["forest", "Forest"], ["rose", "Rose"], ["sleek", "Sleek (collection)"],
+        ["minimal", "Minimal (collection)"], ["realistic", "Realistic (collection)"]]
     function toggleAlbumView() { if (albumView.visible) albumView.close(); else showAlbumView() }
     Component.onCompleted: {
         if (app.albumViewOpen) Qt.callLater(showAlbumView)
@@ -579,6 +613,8 @@ ApplicationWindow {
         const v = /viz=(\d)/.exec(state)
         if (v) { visualizer.showVisualizer(); visualizer.step(parseInt(v[1]) - visualizer.styleIndex()) }
         if (state.indexOf("light") >= 0) app.theme = 1
+        const th = /theme=(\w+)/.exec(state)
+        if (th) app.setSetting("coverFlow.theme", th[1])
         const sp = /settings=(\d)/.exec(state)
         if (sp) settingsWindow.showPage(parseInt(sp[1]))
         if (state.indexOf("demo") >= 0) app.addDemoCollection()

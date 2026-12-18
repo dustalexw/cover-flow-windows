@@ -748,7 +748,7 @@ void AppController::clearLookup() {
 
 void AppController::setSetting(const QString &key, const QVariant &value) {
     m_settings.setValue(key, value);
-    if (key.startsWith("analog.") || key.startsWith("coverFlip.")) {
+    if (key.startsWith("analog.") || key.startsWith("coverFlip.") || key.startsWith("coverFlow.")) {
         ++m_mediaRevision;
         applyAnalog();
         emit mediaChanged();
