@@ -7,6 +7,7 @@
 #include "core/LibraryStore.h"
 #include "core/Palette.h"
 #include "core/Paths.h"
+#include "core/TagWriter.h"
 
 #include <QDesktopServices>
 #include <QDir>
@@ -14,11 +15,14 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QTimer>
+#include <QThreadPool>
+#include <QtConcurrent>
 #include <cmath>
 
 AppController::AppController(LibraryStore *library, PlaybackEngine *engine, Player *player, ArtworkImageProvider *images, QObject *parent)
     : QObject(parent), m_library(library), m_engine(engine), m_player(player),
-      m_albums(new AlbumModel(library, this)), m_images(images) {
+      m_albums(new AlbumModel(library, this)), m_images(images), m_filePool(new QThreadPool(this)) {
+    m_filePool->setMaxThreadCount(1);
     connect(library, &LibraryStore::changed, this, &AppController::syncImages);
     connect(library, &LibraryStore::changed, this, &AppController::queueItemsChanged);
     connect(library, &LibraryStore::importProgress, this, [this](int done, int total, const QString &current) {
@@ -174,20 +178,121 @@ void AppController::replaceArtwork(const QString &albumId, const QUrl &file) {
     QFile f(file.toLocalFile());
     if (!f.open(QIODevice::ReadOnly)) { showBanner("That image couldn’t be opened.", QString(), "warning"); return; }
     QString error;
-    if (!m_library->setArtwork(QUuid::fromString(albumId), f.readAll(), &error)) showBanner(error, QString(), "warning");
-    else emit artworkSaved();
+    const QByteArray data = f.readAll();
+    if (!m_library->setArtwork(QUuid::fromString(albumId), data, &error)) showBanner(error, QString(), "warning");
+    else { emit artworkSaved(); embedArtwork(QUuid::fromString(albumId), data); }
+}
+
+bool AppController::canEmbedArtwork() const { return TagWriter::canEmbedArtwork(); }
+
+void AppController::runFileJob(std::function<QString()> job) {
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        const QString summary = watcher->result();
+        if (summary.isEmpty()) return;
+        const int split = summary.indexOf('\n');
+        const QString head = split < 0 ? summary : summary.left(split);
+        const QString details = split < 0 ? QString() : summary.mid(split + 1);
+        showBanner(head, details, details.isEmpty() ? "success" : "warning");
+    });
+    watcher->setFuture(QtConcurrent::run(m_filePool, std::move(job)));
+}
+
+static QString reportText(const TagWriter::Report &r) {
+    QString s = r.summary();
+    if (!r.failures.isEmpty()) {
+        QStringList shown = r.failures.mid(0, 3);
+        s += "\n" + shown.join("; ") + (r.failures.size() > 3 ? QString(" and %1 more").arg(r.failures.size() - 3) : QString());
+    }
+    return s;
+}
+
+void AppController::embedArtwork(const QUuid &albumID, const QByteArray &data) {
+    const Album *a = m_library->album(albumID);
+    if (!a || !TagWriter::canEmbedArtwork()) return;
+    QStringList files;
+    for (const Track *t : m_library->tracksOf(*a)) if (!t->isDemo) files << t->path;
+    if (files.isEmpty()) return;
+    runFileJob([data, files] {
+        QString error;
+        const auto art = TagWriter::prepare(data, &error);
+        if (!art) return "Artwork wasn’t embedded: " + error;
+        return reportText(TagWriter::embed(*art, files));
+    });
 }
 
 void AppController::removeArtwork(const QString &albumId) { m_library->removeArtwork(QUuid::fromString(albumId)); }
 
-void AppController::updateAlbumInfo(const QString &albumId, const QString &title, const QString &artist, const QString &year, const QString &genre) {
+namespace {
+const QSet<QString> placeholderNames = {"Unknown Artist", "Unknown Album"};
+// A tag change: the new value, or a removal when the user cleared it. Placeholders aren't written.
+void putField(QHash<QString, QString> &fields, const QString &key, const QString &now, const QString &was) {
+    const QString value = now.trimmed();
+    if (value.isEmpty()) { if (!was.trimmed().isEmpty()) fields.insert(key, QString()); }
+    else if (!placeholderNames.contains(value)) fields.insert(key, value);
+}
+QString num(const std::optional<int> &v) { return v ? QString::number(*v) : QString(); }
+std::optional<int> positive(const QString &s) {
+    bool ok = false;
+    const int v = s.trimmed().toInt(&ok);
+    return ok && v > 0 ? std::optional<int>(v) : std::nullopt;
+}
+}
+
+void AppController::updateAlbumInfo(const QString &albumId, const QString &title, const QString &artist, const QString &year, const QString &genre, int saveToFiles) {
     const Album *a = m_library->album(QUuid::fromString(albumId));
     if (!a) return;
-    bool ok = false;
-    const int y = year.trimmed().toInt(&ok);
+    const Album before = *a;
+    QHash<QUuid, QString> oldArtists;
+    for (const Track *t : m_library->tracksOf(*a)) oldArtists.insert(t->id, t->artist);
     m_library->updateAlbumInfo(a->id, title.trimmed().isEmpty() ? a->title : title, artist.trimmed().isEmpty() ? a->artist : artist,
-                               ok && y > 0 ? std::optional<int>(y) : std::nullopt,
+                               positive(year), genre.trimmed().isEmpty() ? std::nullopt : std::optional<QString>(genre.trimmed()));
+    const bool write = saveToFiles < 0 ? writeEditsToFiles() : saveToFiles > 0;
+    const Album *after = m_library->album(before.id);
+    if (!write || !after) return;
+    // Album-wide fields only when changed (tracks may keep their own years and genres).
+    QVector<TagWriter::Change> changes;
+    for (const Track *t : m_library->tracksOf(*after)) {
+        if (t->isDemo) continue;
+        QHash<QString, QString> f;
+        if (after->title != before.title) putField(f, "ALBUM", after->title, before.title);
+        if (after->artist != before.artist) putField(f, "ALBUMARTIST", after->artist, before.artist);
+        if (after->year != before.year) putField(f, "DATE", num(after->year), num(before.year));
+        if (after->genre != before.genre) putField(f, "GENRE", after->genre.value_or(QString()), before.genre.value_or(QString()));
+        if (t->artist != oldArtists.value(t->id)) putField(f, "ARTIST", t->artist, oldArtists.value(t->id));
+        if (!f.isEmpty()) changes.append({t->path, f});
+    }
+    if (!changes.isEmpty()) runFileJob([changes] { return reportText(TagWriter::writeTags(changes)); });
+}
+
+QVariantMap AppController::trackInfo(const QString &trackId) const {
+    const Track *t = m_library->track(QUuid::fromString(trackId));
+    if (!t) return {};
+    return {{"trackId", trackId}, {"title", t->title}, {"artist", t->artist}, {"trackNumber", num(t->trackNumber)},
+            {"discNumber", num(t->discNumber)}, {"year", num(t->year)}, {"genre", t->genre.value_or(QString())},
+            {"path", QDir::toNativeSeparators(t->path)}, {"isDemo", t->isDemo}, {"canWrite", !t->isDemo && TagWriter::supportsFile(t->path)}};
+}
+
+void AppController::updateTrackInfo(const QString &trackId, const QString &title, const QString &artist, const QString &trackNumber,
+                                    const QString &discNumber, const QString &year, const QString &genre, int saveToFiles) {
+    const Track *t = m_library->track(QUuid::fromString(trackId));
+    if (!t) return;
+    const Track old = *t;
+    m_library->updateTrackInfo(old.id, title, artist, positive(trackNumber), positive(discNumber), positive(year),
                                genre.trimmed().isEmpty() ? std::nullopt : std::optional<QString>(genre.trimmed()));
+    const bool write = saveToFiles < 0 ? writeEditsToFiles() : saveToFiles > 0;
+    const Track *now = m_library->track(old.id);
+    if (!write || !now || now->isDemo) return;
+    QHash<QString, QString> f;
+    putField(f, "TITLE", now->title, old.title);
+    putField(f, "ARTIST", now->artist, old.artist);
+    putField(f, "TRACKNUMBER", num(now->trackNumber), num(old.trackNumber));
+    putField(f, "DISCNUMBER", num(now->discNumber), num(old.discNumber));
+    putField(f, "DATE", num(now->year), num(old.year));
+    putField(f, "GENRE", now->genre.value_or(QString()), old.genre.value_or(QString()));
+    const QVector<TagWriter::Change> changes{{now->path, f}};
+    runFileJob([changes] { return reportText(TagWriter::writeTags(changes)); });
 }
 
 // ---------- playback ----------
@@ -388,7 +493,7 @@ void AppController::previewArtwork(int index) {
 void AppController::useArtworkPreview(const QString &albumId) {
     if (m_artworkData.isEmpty()) return;
     QString error;
-    if (m_library->setArtwork(QUuid::fromString(albumId), m_artworkData, &error)) emit artworkSaved();
+    if (m_library->setArtwork(QUuid::fromString(albumId), m_artworkData, &error)) { emit artworkSaved(); embedArtwork(QUuid::fromString(albumId), m_artworkData); }
     else { m_lookupMessage = error; emit lookupChanged(); }
 }
 

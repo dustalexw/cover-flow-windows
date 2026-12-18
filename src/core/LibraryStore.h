@@ -45,6 +45,15 @@ public:
     bool setArtwork(const QUuid &albumID, const QByteArray &data, QString *error = nullptr);
     void removeArtwork(const QUuid &albumID);
     void updateAlbumInfo(const QUuid &albumID, const QString &title, const QString &artist, std::optional<int> year, std::optional<QString> genre);
+    // Edit Track Info. Empty numbers clear them.
+    void updateTrackInfo(const QUuid &trackID, const QString &title, const QString &artist,
+                         std::optional<int> trackNumber, std::optional<int> discNumber,
+                         std::optional<int> year, std::optional<QString> genre);
+    void setTrackPath(const QUuid &trackID, const QString &path);
+    // Back/disc/booklet art: replaces the image of the same kind and disc.
+    bool addExtraImage(const QUuid &albumID, const QString &kind, std::optional<int> disc, const QByteArray &data, QString *error = nullptr);
+    void removeExtraImages(const QUuid &albumID);
+    const Album *albumOfTrack(const QUuid &trackID) const;
     void updateAppearance(const QUuid &albumID, const std::optional<AlbumAppearance> &appearance);
 
     // JSON round trip in the macOS schema (exposed for tests).

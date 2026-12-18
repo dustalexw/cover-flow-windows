@@ -21,6 +21,7 @@ add_library(coverflow_core STATIC
     src/core/MusicLookupClient.h src/core/MusicLookupClient.cpp
     src/core/Paths.h src/core/Paths.cpp
     src/core/Palette.h src/core/Palette.cpp
+    src/core/TagWriter.h src/core/TagWriter.cpp
     src/audio/Decoder.h src/audio/Decoder.cpp
     src/audio/PlaybackEngine.h src/audio/PlaybackEngine.cpp
     src/audio/Player.h src/audio/Player.cpp
@@ -71,6 +72,7 @@ qt_add_qml_module(CoverFlow
         qml/FindArtworkDialog.qml
         qml/QueuePanel.qml
         qml/EditAlbumDialog.qml
+        qml/EditTrackDialog.qml
         qml/SeekBar.qml
         qml/TransportControls.qml
         qml/NowPlayingBars.qml

@@ -291,12 +291,15 @@ Popup {
                 MenuItem { text: "Play Next"; onTriggered: app.playTrackNext(row.track.trackId) }
                 MenuItem { text: "Add to Queue"; onTriggered: app.addTrackToQueue(row.track.trackId) }
                 MenuSeparator {}
+                MenuItem { text: "Edit Track Info…"; onTriggered: editTrack.start(row.track.trackId) }
                 MenuItem { text: Qt.platform.os === "windows" ? "Show in Explorer" : "Show in Folder"; onTriggered: app.revealTrack(row.track.trackId) }
                 MenuSeparator {}
                 MenuItem { text: "Remove from Collection…"; onTriggered: { confirmTrack.track = row.track; confirmTrack.open() } }
             }
         }
     }
+
+    EditTrackDialog { id: editTrack }
 
     Dialog {
         id: confirmTrack

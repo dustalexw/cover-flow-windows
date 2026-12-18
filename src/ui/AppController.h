@@ -5,6 +5,7 @@
 #include <QSettings>
 #include <QUrl>
 #include <QVariant>
+#include <functional>
 
 class LibraryStore;
 class PlaybackEngine;
@@ -25,6 +26,8 @@ class AppController : public QObject {
     Q_PROPERTY(bool showQueue READ showQueue WRITE setShowQueue NOTIFY settingsChanged)
     Q_PROPERTY(int theme READ theme WRITE setTheme NOTIFY settingsChanged)
     Q_PROPERTY(bool albumViewOpen READ albumViewOpen WRITE setAlbumViewOpen NOTIFY settingsChanged)
+    Q_PROPERTY(bool writeEditsToFiles READ writeEditsToFiles WRITE setWriteEditsToFiles NOTIFY settingsChanged)
+    Q_PROPERTY(bool canEmbedArtwork READ canEmbedArtwork CONSTANT)
     Q_PROPERTY(bool albumViewKeepOnTop READ albumViewKeepOnTop WRITE setAlbumViewKeepOnTop NOTIFY settingsChanged)
     // Import + banners
     Q_PROPERTY(bool importing READ importing NOTIFY importChanged)
@@ -69,6 +72,10 @@ public:
     bool albumViewKeepOnTop() const { return m_settings.value("albumView.keepOnTop", true).toBool(); }
     void setAlbumViewKeepOnTop(bool v) { m_settings.setValue("albumView.keepOnTop", v); emit settingsChanged(); }
 
+    bool writeEditsToFiles() const { return m_settings.value("tags.writeEditsToFiles", false).toBool(); }
+    void setWriteEditsToFiles(bool v) { m_settings.setValue("tags.writeEditsToFiles", v); emit settingsChanged(); }
+    bool canEmbedArtwork() const;
+
     bool importing() const;
     QString importStatus() const { return m_importStatus; }
     QString bannerText() const { return m_bannerText; }
@@ -101,7 +108,11 @@ public:
     Q_INVOKABLE void revealTrack(const QString &trackId);
     Q_INVOKABLE void replaceArtwork(const QString &albumId, const QUrl &file);
     Q_INVOKABLE void removeArtwork(const QString &albumId);
-    Q_INVOKABLE void updateAlbumInfo(const QString &albumId, const QString &title, const QString &artist, const QString &year, const QString &genre);
+    // saveToFiles: -1 follows Settings › Editing, 0/1 overrides it for this edit.
+    Q_INVOKABLE void updateAlbumInfo(const QString &albumId, const QString &title, const QString &artist, const QString &year, const QString &genre, int saveToFiles = -1);
+    Q_INVOKABLE QVariantMap trackInfo(const QString &trackId) const;
+    Q_INVOKABLE void updateTrackInfo(const QString &trackId, const QString &title, const QString &artist, const QString &trackNumber,
+                                     const QString &discNumber, const QString &year, const QString &genre, int saveToFiles = -1);
     Q_INVOKABLE void dismissBanner();
 
     // Playback
@@ -149,6 +160,9 @@ signals:
 
 private:
     void showBanner(const QString &text, const QString &details, const QString &tone);
+    // Runs file edits one at a time off the UI thread and reports in the banner.
+    void runFileJob(std::function<QString()> job);
+    void embedArtwork(const QUuid &albumID, const QByteArray &data);
     void syncImages();
     void loadLyricsForCurrent();
     QVector<QUuid> tracksForAlbums(const QStringList &albumIds) const;
@@ -160,6 +174,7 @@ private:
     ArtworkImageProvider *m_images;
     MusicLookupClient m_lookup;
     QSettings m_settings;
+    class QThreadPool *m_filePool = nullptr;
 
     QString m_importStatus;
     QString m_bannerText, m_bannerDetails, m_bannerTone;
